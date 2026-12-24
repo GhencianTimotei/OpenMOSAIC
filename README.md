@@ -56,7 +56,7 @@ You need a Mac and a USB cable. The pedal must be switched on; if it only shows 
 **Once**, get this repository and two Python packages ([Homebrew](https://brew.sh) needed for `libusb`):
 
 ```bash
-git clone https://github.com/GhencianTimotei/openmosaic.git && cd openmosaic
+git clone https://github.com/GhencianTimotei/OpenMOSAIC.git && cd OpenMOSAIC
 ```
 
 ```bash
@@ -65,7 +65,7 @@ brew install libusb && python3 -m venv .venv && .venv/bin/pip install pyusb pyse
 
 **Every update:**
 
-1. Download `OpenMOSAIC-firmware.itb` from the newest [release](https://github.com/GhencianTimotei/openmosaic/releases).
+1. Download `OpenMOSAIC-firmware.itb` from the newest [release](https://github.com/GhencianTimotei/OpenMOSAIC/releases).
 2. Quit ToneCommand and the OpenMOSAIC app.
 3. Run this, with the path to the file. It takes about a minute; leave the cable in.
 
