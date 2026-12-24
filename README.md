@@ -10,7 +10,7 @@ Not made, supported or approved by Livtra. Flashing replaces the original firmwa
 
 ![The Mac app with the Bass Synth module open](docs/app.png)
 
-*The Mac app, in its demo mode. It works without a pedal too.*
+*The Mac app, here in its demo mode, which needs no pedal.*
 
 | | |
 |---|---|
@@ -102,7 +102,7 @@ What is inside the pedal, as far as the firmware shows it. The marking on the ma
 | Main processor | ArtInChip **D13x** series: 32-bit RISC-V (E907) with floating point, running at 600 MHz, 1 MB SRAM, 4 MB PSRAM | [D13x datasheet](https://whycan.com/files/members/13307/D13x_Datasheet_V1_7-20231204.pdf) (Chinese), [SDK](https://github.com/artinchip/luban-lite) |
 | Bluetooth | JieLi **AC696** series, with its own firmware, which OpenMOSAIC leaves alone | no public one from the maker |
 | Audio codec | Nuvoton **NAU88L21** | [datasheet](https://lcsc.com/datasheet/lcsc_datasheet_2401230924_Nuvoton-Tech-NL-NAU88L21_C17403323.pdf), [product page](https://direct.nuvoton.com/de/nau88l21yg) |
-| Display | 320 x 240, Sitronix **ST7789** | [datasheet](https://dl.espressif.com/dl/schematics/LCD_ST7789.pdf) |
+| Display | 320 x 170 visible (driven as 320 x 240), Sitronix **ST7789** | [datasheet](https://dl.espressif.com/dl/schematics/LCD_ST7789.pdf) |
 | Flash | 2 MB | |
 
 ## Build
