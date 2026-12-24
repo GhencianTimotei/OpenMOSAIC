@@ -4,6 +4,14 @@ Open-source firmware for the **Livtra MOSAIC** pedal, and a Mac app to control i
 
 Not made, supported or approved by Livtra. Flashing replaces the original firmware, at your own risk.
 
+![Four screens of the pedal: the chain, the knobs of a module, the overview and the tuner](docs/pedal.png)
+
+*The pedal's display, drawn by the firmware's own code: chain, module, overview, tuner.*
+
+![The Mac app with the Bass Synth module open](docs/app.png)
+
+*The Mac app, in its demo mode. It works without a pedal too.*
+
 | | |
 |---|---|
 | [openmosaic/](openmosaic/README.md) | the firmware: controls, modules, layout |
