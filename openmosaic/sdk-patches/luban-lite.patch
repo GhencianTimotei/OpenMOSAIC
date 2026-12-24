@@ -1,0 +1,797 @@
+diff --git a/bsp/artinchip/SConscript b/bsp/artinchip/SConscript
+index 5305b706..f24f3aa8 100644
+--- a/bsp/artinchip/SConscript
++++ b/bsp/artinchip/SConscript
+@@ -236,6 +236,9 @@ if GetDepend('AIC_PANEL_DBI_ILI9488'):
+ if GetDepend('AIC_PANEL_DBI_ILI9341'):
+     src += Glob('drv/display/panel/panel_dbi_ili9341.c')
+ 
++if GetDepend('AIC_PANEL_DBI_ST7789'):
++    src += Glob('drv/display/panel/panel_dbi_st7789.c')
++
+ if GetDepend('AIC_PANEL_DBI_ST77903'):
+     src += Glob('drv/display/panel/panel_dbi_st77903.c')
+ 
+diff --git a/bsp/artinchip/drv/display/panel/Kconfig b/bsp/artinchip/drv/display/panel/Kconfig
+index 1e7a98e3..aeda5a8a 100644
+--- a/bsp/artinchip/drv/display/panel/Kconfig
++++ b/bsp/artinchip/drv/display/panel/Kconfig
+@@ -25,6 +25,10 @@ menu "Display Panels"
+         bool "ArtInChip MIPI DBI ili9341 panel"
+         depends on AIC_DISP_MIPI_DBI
+ 
++    config AIC_PANEL_DBI_ST7789
++        bool "OpenMOSAIC: ST7789 panel of the Livtra MOSAIC"
++        depends on AIC_DISP_MIPI_DBI
++
+     config AIC_PANEL_DBI_ST77903
+         bool "ArtInChip MIPI DBI st77903 panel"
+         depends on AIC_DISP_MIPI_DBI
+diff --git a/bsp/artinchip/drv/display/panel/panel_com.c b/bsp/artinchip/drv/display/panel/panel_com.c
+index ecd5ae53..3fd48e56 100644
+--- a/bsp/artinchip/drv/display/panel/panel_com.c
++++ b/bsp/artinchip/drv/display/panel/panel_com.c
+@@ -29,6 +29,9 @@ static struct aic_panel *panels[] = {
+ #ifdef AIC_PANEL_DBI_ILI9341
+     &dbi_ili9341,
+ #endif
++#ifdef AIC_PANEL_DBI_ST7789
++    &dbi_st7789,
++#endif
+ #ifdef AIC_PANEL_DBI_ST77903
+     &dbi_st77903,
+ #endif
+diff --git a/bsp/artinchip/drv/display/panel/panel_com.h b/bsp/artinchip/drv/display/panel/panel_com.h
+index db615dd4..ad5c0fe3 100644
+--- a/bsp/artinchip/drv/display/panel/panel_com.h
++++ b/bsp/artinchip/drv/display/panel/panel_com.h
+@@ -24,6 +24,7 @@ extern struct aic_panel dsi_xm91080;
+ extern struct aic_panel dsi_st7797;
+ extern struct aic_panel dbi_ili9488;
+ extern struct aic_panel dbi_ili9341;
++extern struct aic_panel dbi_st7789;
+ extern struct aic_panel dbi_st77903;
+ extern struct aic_panel dbi_ili9486l;
+ extern struct aic_panel srgb_hx8238;
+diff --git a/bsp/artinchip/drv/spinor/spinor_sfud.c b/bsp/artinchip/drv/spinor/spinor_sfud.c
+index 1a500497..34f7f8b8 100644
+--- a/bsp/artinchip/drv/spinor/spinor_sfud.c
++++ b/bsp/artinchip/drv/spinor/spinor_sfud.c
+@@ -49,7 +49,8 @@ int rt_hw_spi_flash_with_sfud_init(void)
+     rt_err_t ret;
+     rt_spi_flash_device_t flash_dev;
+ 
+-    ret = aic_qspi_bus_attach_device("qspi0", SPI_FLASH_DEVICE_NAME, 0, 4,
++    /* OpenMOSAIC: one data line, so the flash's quad-enable bit is never written */
++    ret = aic_qspi_bus_attach_device("qspi0", SPI_FLASH_DEVICE_NAME, 0, 1,
+                                      RT_NULL, RT_NULL);
+     if (ret < 0) {
+         pr_err("attach qspi device failed.\n");
+diff --git a/bsp/artinchip/hal/qspi/hal_qspi.c b/bsp/artinchip/hal/qspi/hal_qspi.c
+index 7bbe35fe..e2aec658 100644
+--- a/bsp/artinchip/hal/qspi/hal_qspi.c
++++ b/bsp/artinchip/hal/qspi/hal_qspi.c
+@@ -120,6 +120,9 @@ int hal_qspi_master_init(qspi_master_handle *h, struct qspi_master_config *cfg)
+     qspi->idx = cfg->idx;
+ 
+     show_freq("freq (input)", qspi->idx, sclk);
++    /* OpenMOSAIC: this runs again whenever the settings change. Keep the
++     * controller in reset while its clock is touched, or it may hang. */
++    hal_clk_disable_assertrst(cfg->clk_id);
+     hal_clk_set_freq(cfg->clk_id, sclk);
+     ret = hal_clk_enable(cfg->clk_id);
+     if (ret < 0) {
+@@ -134,6 +137,10 @@ int hal_qspi_master_init(qspi_master_handle *h, struct qspi_master_config *cfg)
+     }
+ 
+     qspi_hw_init_default(base);
++    /* OpenMOSAIC: let the reset finish; the lines below read and write back
++     * the same register and would start it again. */
++    for (int i = 0; i < 1000 && (readl(QSPI_REG_CFG(base)) & CFG_BIT_CTRL_RST_MSK); i++)
++        aicos_udelay(1);
+     qspi_hw_set_ctrl_mode(base, QSPI_CTRL_MODE_MASTER);
+     qspi_hw_set_tx_delay_mode(base, true);
+     qspi_hw_interrupt_disable(base, ICR_BIT_ALL_MSK);
+diff --git a/bsp/artinchip/hal/syscfg/hal_syscfg.c b/bsp/artinchip/hal/syscfg/hal_syscfg.c
+index fff665cb..f0b27e6f 100644
+--- a/bsp/artinchip/hal/syscfg/hal_syscfg.c
++++ b/bsp/artinchip/hal/syscfg/hal_syscfg.c
+@@ -479,6 +479,13 @@ static void syscfg_ldo1x_init(u8 status, u8 v_level)
+         val |= (v_level & SYSCFG_LDO1X_CFG_LDO1X_VAL_MASK);
+         syscfg_writel(val, SYSCFG_LDO1X_CFG);
+     } else {
++        /* OpenMOSAIC: exact stock sequence (seg3 @0x40046f96): keep all four
++         * voltage bits, clear the rest, then set bit 6. */
++        val = syscfg_readl(SYSCFG_LDO1X_CFG) & 0xF;
++        syscfg_writel(val, SYSCFG_LDO1X_CFG);
++        syscfg_writel(val | 0x40, SYSCFG_LDO1X_CFG);
++        aicos_udelay(90);
++#if 0   /* SDK sequence */
+         val = syscfg_readl(SYSCFG_LDO1X_CFG);
+         v_level = val & SYSCFG_LDO1X_CFG_LDO1X_VAL_MASK;
+ 
+@@ -498,6 +505,7 @@ static void syscfg_ldo1x_init(u8 status, u8 v_level)
+         val = 0;
+         val |= (LDO1X_DISABLE_BIT4_6_VAL_STEP4 | v_level);
+         syscfg_writel(val, SYSCFG_LDO1X_CFG);
++#endif
+     }
+     aicos_udelay(10);
+ }
+diff --git a/bsp/artinchip/sys/d13x/trap_c.c b/bsp/artinchip/sys/d13x/trap_c.c
+index 776f70c6..867affc9 100644
+--- a/bsp/artinchip/sys/d13x/trap_c.c
++++ b/bsp/artinchip/sys/d13x/trap_c.c
+@@ -12,8 +12,16 @@
+ 
+ void (*trap_c_callback)(void);
+ 
++/* OM-DEBUG */
++extern void om_early_hex(const char *tag, unsigned int v);
++extern int om_trace_on;
+ void trap_c(uint32_t *regs)
+ {
++    om_trace_on = 1;
++    om_early_hex("[OM] TRAP mcause ", __get_MCAUSE());
++    om_early_hex("[OM] TRAP mepc   ", regs[31]);
++    om_early_hex("[OM] TRAP mtval  ", __get_MTVAL());
++    om_early_hex("[OM] TRAP ra     ", regs[0]);
+     int i;
+     uint32_t vec = 0;
+ 
+diff --git a/bsp/artinchip/sys/d13x/vectors.S b/bsp/artinchip/sys/d13x/vectors.S
+index 968d9585..734cc58a 100644
+--- a/bsp/artinchip/sys/d13x/vectors.S
++++ b/bsp/artinchip/sys/d13x/vectors.S
+@@ -158,7 +158,7 @@ Default_IRQHandler:
+     .type   trap, %function
+ trap:
+     /* Check for interrupt */
+-    j       .
++    /* OpenMOSAIC: an endless loop here hid every crash: j . */
+     addi    sp, sp, -4
+     sw      t0, 0x0(sp)
+     csrr    t0, mcause
+diff --git a/kernel/rt-thread/src/components.c b/kernel/rt-thread/src/components.c
+index b2449f92..c4f786c0 100644
+--- a/kernel/rt-thread/src/components.c
++++ b/kernel/rt-thread/src/components.c
+@@ -83,6 +83,8 @@ INIT_EXPORT(rti_end, "7.end");
+  *         initialization function will be called to complete the initialization
+  *         of the on-board peripherals.
+  */
++/* OM-DEBUG */
++extern void om_early_hex(const char *tag, unsigned int v);
+ void rt_components_board_init(void)
+ {
+ #if RT_DEBUG_INIT
+@@ -99,6 +101,7 @@ void rt_components_board_init(void)
+ 
+     for (fn_ptr = &__rt_init_rti_board_start; fn_ptr < &__rt_init_rti_board_end; fn_ptr++)
+     {
++        om_early_hex("[OM] init ", (unsigned int)(rt_ubase_t)*fn_ptr);
+         (*fn_ptr)();
+     }
+ #endif /* RT_DEBUG_INIT */
+@@ -129,6 +132,7 @@ void rt_components_init(void)
+ 
+     for (fn_ptr = &__rt_init_rti_board_end; fn_ptr < &__rt_init_rti_end; fn_ptr ++)
+     {
++        om_early_hex("[OM] init ", (unsigned int)(rt_ubase_t)*fn_ptr);
+         (*fn_ptr)();
+     }
+ #endif /* RT_DEBUG_INIT */
+diff --git a/packages/third-party/cherryusb/port/aic/usb_dc_aic.c b/packages/third-party/cherryusb/port/aic/usb_dc_aic.c
+index 4f32f8aa..9587c165 100644
+--- a/packages/third-party/cherryusb/port/aic/usb_dc_aic.c
++++ b/packages/third-party/cherryusb/port/aic/usb_dc_aic.c
+@@ -51,8 +51,10 @@
+ #define AIC_UDC_REG      ((AIC_UDC_RegDef *)(USB_BASE))
+ #define AIC_EP_FIFO(i)  *(__IO uint32_t *)(USB_BASE + AIC_EP_FIFO_BASE + ((i)*AIC_EP_FIFO_SIZE))
+ 
+-static uint8_t g_aic_udc_ibuf[USB_RAM_SIZE] __ALIGNED(CACHE_LINE_SIZE);
+-static uint8_t g_aic_udc_obuf[USB_RAM_SIZE] __ALIGNED(CACHE_LINE_SIZE);
++/* OpenMOSAIC: one per endpoint. They were shared, so a small packet of one
++ * endpoint overwrote what another still had waiting. */
++static uint8_t g_aic_udc_ibuf[USB_NUM_BIDIR_ENDPOINTS][USB_RAM_SIZE] __ALIGNED(CACHE_LINE_SIZE);
++static uint8_t g_aic_udc_obuf[USB_NUM_BIDIR_ENDPOINTS][USB_RAM_SIZE] __ALIGNED(CACHE_LINE_SIZE);
+ 
+ /* Endpoint state */
+ struct aic_ep_state {
+@@ -76,6 +78,8 @@ extern uint32_t usbd_clk;
+     USB_MEM_ALIGNX struct aic_ep_state in_ep[USB_NUM_BIDIR_ENDPOINTS];  /*!< IN endpoint parameters*/
+     struct aic_ep_state out_ep[USB_NUM_BIDIR_ENDPOINTS]; /*!< OUT endpoint parameters */
+     uint32_t tx_fifo_map;
++    uint32_t np_in_map;                 /* open non-periodic IN endpoints */
++    uint32_t np_wait_map;               /* those that had to make room for EP0 */
+ } g_aic_udc;
+ 
+ uint8_t rst_allow = 0;
+@@ -135,22 +139,22 @@ static void aic_udc_ep_buf_free(struct aic_ep_state *ep, uint8_t *sbuf)
+ 
+ static int aic_udc_ibuf_alloc(struct aic_ep_state *ep, uint32_t len)
+ {
+-    return aic_udc_ep_buf_alloc(ep, len, g_aic_udc_ibuf);
++    return aic_udc_ep_buf_alloc(ep, len, g_aic_udc_ibuf[ep - g_aic_udc.in_ep]);
+ }
+ 
+ static int aic_udc_obuf_alloc(struct aic_ep_state *ep, uint32_t len)
+ {
+-    return aic_udc_ep_buf_alloc(ep, len, g_aic_udc_obuf);
++    return aic_udc_ep_buf_alloc(ep, len, g_aic_udc_obuf[ep - g_aic_udc.out_ep]);
+ }
+ 
+ static void aic_udc_ibuf_free(struct aic_ep_state *ep)
+ {
+-    aic_udc_ep_buf_free(ep, g_aic_udc_ibuf);
++    aic_udc_ep_buf_free(ep, g_aic_udc_ibuf[ep - g_aic_udc.in_ep]);
+ }
+ 
+ static void aic_udc_obuf_free(struct aic_ep_state *ep)
+ {
+-    aic_udc_ep_buf_free(ep, g_aic_udc_obuf);
++    aic_udc_ep_buf_free(ep, g_aic_udc_obuf[ep - g_aic_udc.out_ep]);
+ }
+ #else
+ #define aic_udc_dcache_clean(addr, len)
+@@ -162,12 +166,20 @@ static void aic_set_dma_nextep(void)
+ {
+     uint32_t i;
+ 
+-    /* dma to set the next-endpoint pointer. */
++    /* OpenMOSAIC: same as the stock firmware. The shared non-periodic TX FIFO is
++     * fed by following these links, so only open non-periodic IN endpoints may
++     * be in the ring. With periodic ones in it, the fetch could stall and EP0
++     * could no longer answer. */
+     for (i = 0; i < USB_NUM_BIDIR_ENDPOINTS; i++) {
+-        uint32_t next = ((i + 1) % USB_NUM_BIDIR_ENDPOINTS) << DEPCTL_NEXT_EP_BIT;
++        uint32_t next = i + 1;
+ 
+-        AIC_UDC_REG->inepcfg[i] &= ~DEPCTL_NEXT_EP_MASK;
+-        AIC_UDC_REG->inepcfg[i] |= next;
++        while (next < USB_NUM_BIDIR_ENDPOINTS && !(g_aic_udc.np_in_map & (1U << next)))
++            next++;
++        if (next >= USB_NUM_BIDIR_ENDPOINTS)
++            next = 0;
++
++        AIC_UDC_REG->inepcfg[i] = (AIC_UDC_REG->inepcfg[i] & ~DEPCTL_NEXT_EP_MASK) |
++                                  (next << DEPCTL_NEXT_EP_BIT);
+     }
+ }
+ 
+@@ -243,7 +255,10 @@ static inline int aic_flush_txfifo(uint32_t num)
+ {
+     uint32_t count = 0U;
+ 
+-    AIC_UDC_REG->usbdevinit |= USBDEVINIT_TXFNUM(num & USBDEVINIT_TXFNUM_LIMIT);
++    /* OpenMOSAIC: the flush bit was never set, so stale packets stayed queued */
++    AIC_UDC_REG->usbdevinit = (AIC_UDC_REG->usbdevinit & ~USBDEVINIT_TXFNUM_MASK) |
++                              USBDEVINIT_TXFNUM(num & USBDEVINIT_TXFNUM_LIMIT) |
++                              USBDEVINIT_TXFFLSH;
+ 
+     do {
+         if (++count > 200000U) {
+@@ -527,7 +542,7 @@ int usb_dc_rst(void)
+     }
+ 
+     AIC_UDC_REG->usbepintmsk |= 0x10001U;
+-    AIC_UDC_REG->outepintmsk = CTRL_OUT_EP_SETUP_PHASE_DONE | TRANSFER_DONE;
++    AIC_UDC_REG->outepintmsk = CTRL_OUT_EP_SETUP_PHASE_DONE | TRANSFER_DONE | OUTTKN_EPDIS;
+     AIC_UDC_REG->inepintmsk = TRANSFER_DONE;
+ #ifndef CONFIG_USB_AIC_DMA_ENABLE
+     AIC_UDC_REG->inepintmsk |= INTKN_TXFEMP;
+@@ -546,6 +561,7 @@ int usb_dc_rst(void)
+ #endif
+ 
+     memset(&g_aic_udc, 0, sizeof(struct aic_udc));
++    aic_set_dma_nextep();
+     usbd_event_reset_handler();
+     /* Start reading setup */
+     aic_ep0_start_read_setup((uint8_t *)&g_aic_udc.setup);
+@@ -738,7 +754,10 @@ int usbd_ep_open(const struct usb_endpoint_descriptor *ep)
+                 return -1;
+ 
+             aic_flush_txfifo(tx_fifo_num);
++        } else {
++            g_aic_udc.np_in_map |= 1U << ep_idx;
+         }
++        aic_set_dma_nextep();
+ 
+         AIC_UDC_REG->inepcfg[ep_idx] |= (USB_GET_MAXPACKETSIZE(ep->wMaxPacketSize) & DEPCTL_MPS_MASK) |
+                                          ((uint32_t)USB_GET_ENDPOINT_TYPE(ep->bmAttributes) << 18) |
+@@ -844,7 +863,7 @@ int usbd_ep_close(const uint8_t ep)
+                 AIC_UDC_REG->usbdevfunc |= USBDEVFUNC_CGNPINNAK;
+         }
+ 
+-        AIC_UDC_REG->usbepintmsk &= ~(DAINT_OUT_MASK & (uint32_t)(1UL << ep_idx));
++        AIC_UDC_REG->usbepintmsk &= ~(DAINT_IN_MASK & (uint32_t)(1UL << ep_idx));
+         AIC_UDC_REG->inepcfg[ep_idx] = 0;
+ 
+         /* Flush TX FIFO */
+@@ -853,6 +872,8 @@ int usbd_ep_close(const uint8_t ep)
+         /* Period IN EP free fifo num */
+         if (tx_fifo_num > 0)
+             g_aic_udc.tx_fifo_map &= ~(1<<tx_fifo_num);
++        g_aic_udc.np_in_map &= ~(1U << ep_idx);
++        aic_set_dma_nextep();
+     }
+ 
+ #ifdef CONFIG_USB_AIC_DMA_ENABLE
+@@ -919,6 +940,56 @@ int usbd_ep_is_stalled(const uint8_t ep, uint8_t *stalled)
+     return 0;
+ }
+ 
++/* OpenMOSAIC: aim an isochronous endpoint at the next frame, in a single write
++ * like the stock firmware (SETD0PID = even frame, SETD1PID = odd frame). */
++static inline void aic_iso_next_frame(volatile uint32_t *cfg)
++{
++    uint32_t v = *cfg & ~(DEPCTL_SETD0PID | DEPCTL_SETD1PID);
++    *cfg = v | ((AIC_UDC_REG->usblinests & (1U << 8)) ? DEPCTL_SETD0PID : DEPCTL_SETD1PID);
++}
++
++/* OpenMOSAIC: control and bulk IN share one FIFO, first in, first out. A bulk
++ * packet that the host does not fetch yet (it may be waiting for the answer to a
++ * control request first) would block EP0 for ever. So EP0 throws waiting packets
++ * out, and they are sent again once it is done. */
++static void aic_np_make_room(void)
++{
++    uint32_t i, k, waiting = 0;
++
++    for (i = 1; i < USB_NUM_BIDIR_ENDPOINTS; i++)
++        if ((g_aic_udc.np_in_map & (1U << i)) && (AIC_UDC_REG->inepcfg[i] & DEPCTL_EPENA))
++            waiting |= 1U << i;
++    if (!waiting)
++        return;
++
++    AIC_UDC_REG->usbdevfunc |= USBDEVFUNC_SGNPINNAK;
++    for (k = 0; k < 100 && !(AIC_UDC_REG->usbintsts & INT_GINNAKEFF); k++)
++        aic_udelay(1);
++    for (i = 1; i < USB_NUM_BIDIR_ENDPOINTS; i++) {
++        if (!(waiting & (1U << i)) || !(AIC_UDC_REG->inepcfg[i] & DEPCTL_EPENA))
++            continue;                   /* or it went out at the last moment */
++        AIC_UDC_REG->inepcfg[i] |= DEPCTL_SNAK | DEPCTL_EPDIS;
++        for (k = 0; k < 100 && !(AIC_UDC_REG->inepint[i] & EPDISBLD); k++)
++            aic_udelay(1);
++        AIC_UDC_REG->inepint[i] = EPDISBLD;
++        g_aic_udc.np_wait_map |= 1U << i;
++    }
++    aic_flush_txfifo(0);
++    AIC_UDC_REG->usbdevfunc |= USBDEVFUNC_CGNPINNAK;
++}
++
++static void aic_np_resume(void)
++{
++    uint32_t i, map = g_aic_udc.np_wait_map;
++
++    if (!map || (AIC_UDC_REG->inepcfg[0] & DEPCTL_EPENA))
++        return;
++    g_aic_udc.np_wait_map = 0;
++    for (i = 1; i < USB_NUM_BIDIR_ENDPOINTS; i++)
++        if (map & (1U << i))
++            usbd_ep_start_write(0x80 | i, g_aic_udc.in_ep[i].xfer_buf, g_aic_udc.in_ep[i].xfer_len);
++}
++
+ int usbd_ep_start_write(const uint8_t ep, const uint8_t *data, uint32_t data_len)
+ {
+     uint8_t ep_idx = USB_EP_GET_IDX(ep);
+@@ -937,6 +1008,9 @@ int usbd_ep_start_write(const uint8_t ep, const uint8_t *data, uint32_t data_len
+         return -4;
+     }
+ 
++    if (ep_idx == 0)
++        aic_np_make_room();
++
+     g_aic_udc.in_ep[ep_idx].xfer_buf = (uint8_t *)data;
+     g_aic_udc.in_ep[ep_idx].xfer_len = data_len;
+     g_aic_udc.in_ep[ep_idx].actual_xfer_len = 0;
+@@ -994,13 +1068,7 @@ int usbd_ep_start_write(const uint8_t ep, const uint8_t *data, uint32_t data_len
+     }
+ 
+     if (g_aic_udc.in_ep[ep_idx].ep_type == USB_ENDPOINT_TYPE_ISOCHRONOUS) {
+-        if ((AIC_UDC_REG->usblinests & (1U << 8)) == 0U) {
+-            AIC_UDC_REG->inepcfg[ep_idx] &= ~DEPCTL_SETD0PID;
+-            AIC_UDC_REG->inepcfg[ep_idx] |= DEPCTL_SETD1PID;
+-        } else {
+-            AIC_UDC_REG->inepcfg[ep_idx] &= ~DEPCTL_SETD1PID;
+-            AIC_UDC_REG->inepcfg[ep_idx] |= DEPCTL_SETD0PID;
+-        }
++        aic_iso_next_frame(&AIC_UDC_REG->inepcfg[ep_idx]);
+         AIC_UDC_REG->ineptsfsiz[ep_idx] &= ~(DXEPTSIZ_MULCNT_MASK);
+         AIC_UDC_REG->ineptsfsiz[ep_idx] |= (1U << DXEPTSIZ_MULCNT_SHIFT);
+     } else if (g_aic_udc.in_ep[ep_idx].ep_type == USB_ENDPOINT_TYPE_INTERRUPT) {
+@@ -1025,7 +1093,14 @@ int usbd_ep_start_read(const uint8_t ep, uint8_t *data, uint32_t data_len)
+     if (!data && data_len) {
+         return -1;
+     }
+-    if (AIC_UDC_REG->outepcfg[ep_idx] & DEPCTL_EPENA) {
++    /* OpenMOSAIC: right after a SETUP the core may not have dropped EPENA yet.
++     * Returning -2 here lost the OUT data stage (e.g. UAC1 SET_CUR sampling
++     * rate); the next SETUP then blocked the shared RX FIFO and every OUT
++     * endpoint with it. EP0 must always be re-armed. */
++    if (ep_idx == 0) {
++        for (int i = 0; i < 100 && (AIC_UDC_REG->outepcfg[0] & DEPCTL_EPENA); i++)
++            aic_udelay(1);
++    } else if (AIC_UDC_REG->outepcfg[ep_idx] & DEPCTL_EPENA) {
+         return -2;
+     }
+     if (ep_idx && !(AIC_UDC_REG->outepcfg[ep_idx] & DEPCTL_MPS_MASK)) {
+@@ -1076,7 +1151,8 @@ int usbd_ep_start_read(const uint8_t ep, uint8_t *data, uint32_t data_len)
+         }
+         g_aic_udc.out_ep[ep_idx].xfer_len = data_len;
+         AIC_UDC_REG->outeptsfsiz[ep_idx] |= (DXEPTSIZ_PKT_CNT_MASK & (1U << 19));
+-        AIC_UDC_REG->outeptsfsiz[ep_idx] |= (DXEPTSIZ_XFER_SIZE_MASK & data_len);
++        /* OpenMOSAIC: OUT transfer size must be a multiple of the packet size */
++        AIC_UDC_REG->outeptsfsiz[ep_idx] |= (DXEPTSIZ_XFER_SIZE_MASK & g_aic_udc.out_ep[0].ep_mps);
+     } else {
+         pktcnt = (uint16_t)((data_len + g_aic_udc.out_ep[ep_idx].ep_mps - 1U) / g_aic_udc.out_ep[ep_idx].ep_mps);
+ 
+@@ -1088,18 +1164,21 @@ int usbd_ep_start_read(const uint8_t ep, uint8_t *data, uint32_t data_len)
+     AIC_UDC_REG->outepdmaaddr[ep_idx] = (uint32_t)(uintptr_t)data;
+ #endif
+     if (g_aic_udc.out_ep[ep_idx].ep_type == USB_ENDPOINT_TYPE_ISOCHRONOUS) {
+-        if ((AIC_UDC_REG->usblinests & (1U << 8)) == 0U) {
+-            AIC_UDC_REG->outepcfg[ep_idx] &= ~DEPCTL_SETD0PID;
+-            AIC_UDC_REG->outepcfg[ep_idx] |= DEPCTL_SETD1PID;
+-        } else {
+-            AIC_UDC_REG->outepcfg[ep_idx] &= ~DEPCTL_SETD1PID;
+-            AIC_UDC_REG->outepcfg[ep_idx] |= DEPCTL_SETD0PID;
+-        }
++        aic_iso_next_frame(&AIC_UDC_REG->outepcfg[ep_idx]);
+     }
+     AIC_UDC_REG->outepcfg[ep_idx] |= (DEPCTL_CNAK | DEPCTL_EPENA);
+     return 0;
+ }
+ 
++/* The core stores up to three back-to-back SETUPs; only the last one counts. */
++static void aic_ep0_setup_received(void)
++{
++    uint32_t left = AIC_UDC_REG->outeptsfsiz[0] & DXEPTSIZ_XFER_SIZE_MASK;
++
++    ep0_ctrl_stage = 2;
++    usbd_event_ep0_setup_complete_handler((uint8_t *)&g_aic_udc.setup + (left < 16U ? 16U - left : 0U));
++}
++
+ void USBD_IRQHandler(void)
+ {
+     uint32_t gint_status, ep_idx, ep_intr, epint, daintmask;
+@@ -1152,15 +1231,27 @@ void USBD_IRQHandler(void)
+                         memcpy(ep->xfer_buf, ep->xfer_align_buf, ep->xfer_len);
+                     #endif
+                     if ((ep_idx == 0)) {
+-                        if (ep0_ctrl_stage == 1) {
+-                            ep0_ctrl_stage = 2;
+-                            usbd_event_ep0_setup_complete_handler((uint8_t *)&g_aic_udc.setup);
++                        if (ep0_ctrl_stage == 1 &&
++                            (AIC_UDC_REG->outeptsfsiz[0] & DXEPTSIZ_XFER_SIZE_MASK) >= 3U * 8U) {
++                            /* OpenMOSAIC: completion left over from the previous data
++                             * stage; no SETUP arrived. Re-arm, do not replay the old one. */
++                            aic_ep0_start_read_setup((uint8_t *)&g_aic_udc.setup);
++                        } else if (ep0_ctrl_stage == 1) {
++                            /* OpenMOSAIC: the SETUP has arrived but the core keeps the
++                             * endpoint until the setup phase is done, up to 1 ms later.
++                             * Arming a data stage before that loses it (SET_CUR) and EP0
++                             * hangs, so the request is handled there. */
++                            if (!(epint & CTRL_OUT_EP_SETUP_PHASE_DONE) &&
++                                !(AIC_UDC_REG->outepcfg[0] & DEPCTL_EPENA))
++                                aic_ep0_setup_received();
+                         } else {
+                             if (ep->xfer_len == 0) {
+                                 /* Out status, start reading setup */
+                                 aic_ep0_start_read_setup((uint8_t *)&g_aic_udc.setup);
+                             } else {
+-                                ep->actual_xfer_len = ep->xfer_len - ((AIC_UDC_REG->outeptsfsiz[ep_idx]) & DXEPTSIZ_XFER_SIZE_MASK);
++                                ep->actual_xfer_len = ep->ep_mps - ((AIC_UDC_REG->outeptsfsiz[ep_idx]) & DXEPTSIZ_XFER_SIZE_MASK);
++                                if (ep->actual_xfer_len > ep->xfer_len)
++                                    ep->actual_xfer_len = ep->xfer_len;
+                                 ep->xfer_len = 0;
+                                 usbd_event_ep_out_complete_handler(0x00, ep->actual_xfer_len);
+                             }
+@@ -1172,11 +1263,21 @@ void USBD_IRQHandler(void)
+                     }
+                 }
+ 
++                /* OpenMOSAIC, as in the stock firmware: a token arrived while the
++                 * isochronous endpoint is armed but still NAKing -> clear the NAK. */
++                if (!(epint & TRANSFER_DONE) && (epint & OUTTKN_EPDIS) && ep_idx &&
++                    ep->ep_type == USB_ENDPOINT_TYPE_ISOCHRONOUS && ep->xfer_len) {
++                    uint32_t cfg = AIC_UDC_REG->outepcfg[ep_idx];
++                    if ((cfg & (DEPCTL_EPENA | DEPCTL_EPDIS | DEPCTL_STALL | DEPCTL_NAKSTS | DEPCTL_USBACTEP)) ==
++                            (DEPCTL_EPENA | DEPCTL_NAKSTS | DEPCTL_USBACTEP) &&
++                        (AIC_UDC_REG->outeptsfsiz[ep_idx] & DXEPTSIZ_PKT_CNT_MASK))
++                        AIC_UDC_REG->outepcfg[ep_idx] = (cfg & ~(DEPCTL_SNAK | DEPCTL_CNAK)) | DEPCTL_CNAK;
++                }
++
+                 if ((epint & CTRL_OUT_EP_SETUP_PHASE_DONE) == CTRL_OUT_EP_SETUP_PHASE_DONE) {
+-                    if (ep0_ctrl_stage == 1) {
+-                        ep0_ctrl_stage = 2;
+-                        usbd_event_ep0_setup_complete_handler((uint8_t *)&g_aic_udc.setup);
+-                    }
++                    if (ep0_ctrl_stage == 1 &&
++                        (AIC_UDC_REG->outeptsfsiz[0] & DXEPTSIZ_XFER_SIZE_MASK) < 3U * 8U)
++                        aic_ep0_setup_received();
+                 }
+             }
+             ep_intr >>= 1U;
+@@ -1213,6 +1314,7 @@ void USBD_IRQHandler(void)
+                             /* In status, start reading setup */
+                             aic_ep0_start_read_setup((uint8_t *)&g_aic_udc.setup);
+                         }
++                        aic_np_resume();
+                     } else {
+                         g_aic_udc.in_ep[ep_idx].actual_xfer_len = g_aic_udc.in_ep[ep_idx].xfer_len - ((AIC_UDC_REG->ineptsfsiz[ep_idx]) & DXEPTSIZ_XFER_SIZE_MASK);
+                         g_aic_udc.in_ep[ep_idx].xfer_len = 0;
+@@ -1231,14 +1333,14 @@ void USBD_IRQHandler(void)
+         }
+     }
+     if (gint_status & INT_RESET) {
+-        AIC_UDC_REG->usbintsts |= INT_RESET;
++        AIC_UDC_REG->usbintsts = INT_RESET;
+         AIC_UDC_REG->usbdevfunc &= ~USBDEVFUNC_RMTWKUPSIG;
+ 
+         usb_dc_rst();
+     }
+ 
+     if (gint_status & INT_ENUMDONE) {
+-        AIC_UDC_REG->usbintsts |= INT_ENUMDONE;
++        AIC_UDC_REG->usbintsts = INT_ENUMDONE;
+         aic_set_turnaroundtime(usbd_clk, aic_get_devspeed());
+ 
+         AIC_UDC_REG->usbdevfunc |= USBDEVFUNC_CGNPINNAK;
+@@ -1253,21 +1355,15 @@ void USBD_IRQHandler(void)
+             if (!(AIC_UDC_REG->outepcfg[ep_idx] & DEPCTL_USBACTEP))
+                 continue;
+ 
+-            if ((AIC_UDC_REG->usblinests & (1U << 8)) != 0U) {
+-                AIC_UDC_REG->outepcfg[ep_idx] |= DEPCTL_SETD0PID;
+-                AIC_UDC_REG->outepcfg[ep_idx] &= ~DEPCTL_SETD1PID;
+-            } else {
+-                AIC_UDC_REG->outepcfg[ep_idx] &= ~DEPCTL_SETD0PID;
+-                AIC_UDC_REG->outepcfg[ep_idx] |= DEPCTL_SETD1PID;
+-            }
++            aic_iso_next_frame(&AIC_UDC_REG->outepcfg[ep_idx]);
+         }
+ 
+-        AIC_UDC_REG->usbintsts |= INT_INCOMP_ISO_OUT_INT;
++        AIC_UDC_REG->usbintsts = INT_INCOMP_ISO_OUT_INT;
+     }
+ 
+     if (gint_status & INT_INCOMP_ISO_IN_INT) {
+         daintmask = AIC_UDC_REG->usbepintmsk;
+-        daintmask >>= 16;
++        daintmask &= 0xffff;    /* OpenMOSAIC: was the OUT half */
+ 
+         for (ep_idx = 1; ep_idx < USB_NUM_BIDIR_ENDPOINTS; ep_idx++) {
+             if (((BIT(ep_idx) & ~daintmask)) || (g_aic_udc.in_ep[ep_idx].ep_type != USB_ENDPOINT_TYPE_ISOCHRONOUS))
+@@ -1276,24 +1372,18 @@ void USBD_IRQHandler(void)
+             if (!(AIC_UDC_REG->inepcfg[ep_idx] & DEPCTL_USBACTEP))
+                 continue;
+ 
+-            if ((AIC_UDC_REG->usblinests & (1U << 8)) != 0U) {
+-                AIC_UDC_REG->inepcfg[ep_idx] |= DEPCTL_SETD0PID;
+-                AIC_UDC_REG->inepcfg[ep_idx] &= ~DEPCTL_SETD1PID;
+-            } else {
+-                AIC_UDC_REG->inepcfg[ep_idx] &= ~DEPCTL_SETD0PID;
+-                AIC_UDC_REG->inepcfg[ep_idx] |= DEPCTL_SETD1PID;
+-            }
++            aic_iso_next_frame(&AIC_UDC_REG->inepcfg[ep_idx]);
+         }
+-        AIC_UDC_REG->usbintsts |= INT_INCOMP_ISO_IN_INT;
++        AIC_UDC_REG->usbintsts = INT_INCOMP_ISO_IN_INT;
+     }
+ 
+     if (gint_status & INT_SOF) {
+-        AIC_UDC_REG->usbintsts |= INT_SOF;
++        AIC_UDC_REG->usbintsts = INT_SOF;
+     }
+     if (gint_status & INT_SUSPEND) {
+-        AIC_UDC_REG->usbintsts |= INT_SUSPEND;
++        AIC_UDC_REG->usbintsts = INT_SUSPEND;
+     }
+     if (gint_status & INT_RESUME) {
+-        AIC_UDC_REG->usbintsts |= INT_RESUME;
++        AIC_UDC_REG->usbintsts = INT_RESUME;
+     }
+ }
+diff --git a/packages/third-party/cherryusb/port/aic/usb_dc_aic_reg.h b/packages/third-party/cherryusb/port/aic/usb_dc_aic_reg.h
+index 80e6997a..13a4f55c 100644
+--- a/packages/third-party/cherryusb/port/aic/usb_dc_aic_reg.h
++++ b/packages/third-party/cherryusb/port/aic/usb_dc_aic_reg.h
+@@ -228,6 +228,7 @@ typedef struct {
+ #define DEPCTL_ISO_TYPE                 (0x1 << 18)
+ #define DEPCTL_BULK_TYPE                (0x2 << 18)
+ #define DEPCTL_INTR_TYPE                (0x3 << 18)
++#define DEPCTL_NAKSTS                   (0x1 << 17)
+ #define DEPCTL_USBACTEP                 (0x1 << 15)
+ #define DEPCTL_NEXT_EP_BIT              (11)
+ #define DEPCTL_NEXT_EP_MASK             (0xFU << DEPCTL_NEXT_EP_BIT)
+@@ -248,6 +249,7 @@ typedef struct {
+ #define INEP_NAKEFF                     (0x1 << 6)
+ #define BACK2BACK_SETUP_RECEIVED        (0x1 << 6)
+ #define INTKNEPMIS                      (0x1 << 5)
++#define OUTTKN_EPDIS                    (0x1 << 4)
+ #define INTKN_TXFEMP                    (0x1 << 4)
+ #define NON_ISO_IN_EP_TIMEOUT           (0x1 << 3)
+ #define CTRL_OUT_EP_SETUP_PHASE_DONE    (0x1 << 3)
+diff --git a/packages/third-party/cherryusb/usb_config.h b/packages/third-party/cherryusb/usb_config.h
+index 2a2a9b8a..794d4675 100644
+--- a/packages/third-party/cherryusb/usb_config.h
++++ b/packages/third-party/cherryusb/usb_config.h
+@@ -18,7 +18,8 @@
+ #define usb_free(ptr)    free(ptr)
+ 
+ #ifndef CONFIG_USB_DBG_LEVEL
+-#define CONFIG_USB_DBG_LEVEL USB_DBG_INFO
++/* OpenMOSAIC: its log lines are printed inside the interrupt, 4 ms each */
++#define CONFIG_USB_DBG_LEVEL USB_DBG_ERROR
+ #endif
+ 
+ /* Enable print with color */
+@@ -45,7 +46,8 @@
+ /* ================= USB Device Stack Configuration ================ */
+ 
+ /* Ep0 max transfer buffer, specially for receiving data from ep0 out */
+-#define CONFIG_USBDEV_REQUEST_BUFFER_LEN 256
++/* OpenMOSAIC: the config descriptor is 311 bytes; larger EP0 replies are dropped */
++#define CONFIG_USBDEV_REQUEST_BUFFER_LEN 512
+ 
+ /* Setup packet log for debug */
+ // #define CONFIG_USBDEV_SETUP_LOG_PRINT
+diff --git a/target/d13x/demo88-nor/board.c b/target/d13x/demo88-nor/board.c
+index cb335b23..72cfd9fe 100644
+--- a/target/d13x/demo88-nor/board.c
++++ b/target/d13x/demo88-nor/board.c
+@@ -12,6 +12,34 @@
+ extern void aic_board_pinmux_init(void);
+ extern void aic_board_sysclk_init(void);
+ 
++/* OM-DEBUG: raw UART0 output, usable before the RT-Thread console exists.
++ * UART0 @ 0x18710000, THR=+0x00, LSR=+0x14, THR-empty bit = 0x20. The
++ * bootloader already configured UART0 pins, so this works from the very
++ * first instruction of board init. Remove once boot is debugged. */
++/* 1 = print every boot step; 0 = only the exception dump (trap_c.c) */
++#define OM_BOOT_TRACE 0
++int om_trace_on = OM_BOOT_TRACE;
++
++void om_early_puts(const char *s)
++{
++    if (!om_trace_on)
++        return;
++    /* Between drv_usart_init()'s reset and the console opening, LCR is 0 (5-bit).
++     * Sending then keeps the UART busy and makes it ignore the real setup. */
++    if ((*(volatile unsigned int *)0x1871000cu & 3u) != 3u)
++        return;
++    while (*s) {
++        /* bounded: after drv_usart_init() resets the UART it has no baud rate
++         * until the console opens, so THR would never drain */
++        unsigned int guard = 200000;
++        while (!(*(volatile unsigned int *)0x18710014u & 0x20u) && --guard)
++            ;
++        if (!guard)
++            return;
++        *(volatile unsigned int *)0x18710000u = (unsigned char)*s++;
++    }
++}
++
+ #if defined(KERNEL_RTTHREAD)
+ #include <aic_drv.h>
+ #include <rthw.h>
+@@ -120,24 +148,41 @@ void aic_memheap_free(int type, void *rmem)
+ /**
+  * This function will initial smart-evb board.
+  */
++/* OM-DEBUG */
++void om_early_hex(const char *tag, unsigned int v)
++{
++    char b[12]; int i;
++    for (i = 0; i < 8; i++) b[i] = "0123456789abcdef"[(v >> (28 - 4 * i)) & 0xf];
++    b[8] = '\r'; b[9] = '\n'; b[10] = 0;
++    om_early_puts(tag); om_early_puts(b);
++}
++
+ void rt_hw_board_init(void)
+ {
++    om_early_puts("\r\n[OM] board_init: enter\r\n");
+     aic_board_sysclk_init();
++    om_early_puts("[OM] sysclk ok\r\n");
+     aic_board_pinmux_init();
++    om_early_puts("[OM] pinmux ok\r\n");
+ 
+ #ifdef RT_USING_HEAP
+     rt_system_heap_init((void *)&__heap_start, (void *)&__heap_end);
++    om_early_puts("[OM] heap ok\r\n");
+ #if (!defined(QEMU_RUN) && defined(RT_USING_MEMHEAP))
+     aic_memheap_init();
++    om_early_puts("[OM] memheap ok\r\n");
+ #endif
+ #endif
+ 
+ #ifdef RT_USING_COMPONENTS_INIT
++    om_early_puts("[OM] comp_board: start\r\n");
+     rt_components_board_init();
++    om_early_puts("[OM] comp_board: ok\r\n");
+ #endif
+ 
+ #if defined(RT_USING_CONSOLE) && defined(RT_USING_DEVICE)
+     rt_console_set_device(RT_CONSOLE_DEVICE_NAME);
++    om_early_puts("[OM] console set -> board_init done\r\n");
+ #endif
+ }
+ 
+diff --git a/target/d13x/demo88-nor/pinmux.c b/target/d13x/demo88-nor/pinmux.c
+index c6720885..8ddbb381 100644
+--- a/target/d13x/demo88-nor/pinmux.c
++++ b/target/d13x/demo88-nor/pinmux.c
+@@ -18,6 +18,43 @@ struct aic_pinmux
+     char *              name;
+ };
+ 
++/* OpenMOSAIC: pin table recovered from the stock firmware (seg2 @0x3008c234).
++ * func 1 = GPIO; direction/level are set later by whoever owns the pin. */
++struct aic_pinmux aic_pinmux_config[] = {
++    {5, PIN_PULL_DIS, 3, "PA.0"},   /* UART0 */
++    {5, PIN_PULL_UP,  3, "PA.1"},
++    {5, PIN_PULL_DIS, 3, "PE.4"},   /* second UART */
++    {5, PIN_PULL_UP,  3, "PE.5"},
++    {4, PIN_PULL_DIS, 3, "PD.11"},  /* I2S0 */
++    {4, PIN_PULL_DIS, 3, "PD.12"},
++    {4, PIN_PULL_DIS, 3, "PD.13"},
++    {4, PIN_PULL_DIS, 3, "PD.14"},
++    {4, PIN_PULL_DIS, 3, "PD.15"},
++    {4, PIN_PULL_DIS, 3, "PA.8"},   /* I2C2 */
++    {4, PIN_PULL_DIS, 3, "PA.9"},
++    {8, PIN_PULL_UP,  3, "PB.12"},  /* in-package SPI NOR */
++    {8, PIN_PULL_UP,  3, "PB.13"},
++    {8, PIN_PULL_UP,  3, "PB.14"},
++    {8, PIN_PULL_UP,  3, "PB.15"},
++    {8, PIN_PULL_UP,  3, "PB.16"},
++    {8, PIN_PULL_UP,  3, "PB.17"},
++    {2, PIN_PULL_DIS, 3, "PD.21"},
++    {2, PIN_PULL_DIS, 3, "PD.24"},
++    {2, PIN_PULL_DIS, 3, "PD.26"},
++    {2, PIN_PULL_DIS, 3, "PD.27"},
++    {2, PIN_PULL_DIS, 3, "PO.0"},   /* USB DM */
++    {2, PIN_PULL_DIS, 3, "PO.1"},   /* USB DP */
++    {2, PIN_PULL_DIS, 3, "PA.4"},
++    {1, PIN_PULL_DIS, 3, "PC.2"},
++    {1, PIN_PULL_DIS, 3, "PD.17"},
++    {1, PIN_PULL_DIS, 3, "PD.16"},
++    {1, PIN_PULL_DIS, 3, "PD.10"},
++    {1, PIN_PULL_DIS, 3, "PD.18"},
++    {1, PIN_PULL_DIS, 3, "PB.4"},
++    {1, PIN_PULL_DIS, 3, "PA.5"},
++};
++
++#if 0   /* demo88 board table: does not match the pedal */
+ struct aic_pinmux aic_pinmux_config[] = {
+ #ifdef AIC_USING_UART0
+     /* uart0 */
+@@ -244,6 +281,7 @@ struct aic_pinmux aic_pinmux_config[] = {
+     {2, PIN_PULL_DIS, 3, "PA.11"},
+ #endif
+ };
++#endif
+ 
+ void aic_board_pinmux_init(void)
+ {
+diff --git a/tools/scripts/elf_parse.py b/tools/scripts/elf_parse.py
+index 8340dcfe..d092f213 100644
+--- a/tools/scripts/elf_parse.py
++++ b/tools/scripts/elf_parse.py
+@@ -79,6 +79,8 @@ def generate_its_head(depth):
+     head_str += indent + "\tdescription = \"Artinchip Luban-lite\";\n"
+     head_str += indent + "\t#address-cells = <1>;\n\n"
+     head_str += indent + "\timages {\n"
++    # OpenMOSAIC: the pedal's bootloader expects a version and segment hashes
++    head_str += indent + "\t\tversion = \"1.2A\";\n"
+     return head_str
+ 
+ def generate_its_tail(depth):
+@@ -109,6 +111,8 @@ def insert_seg_node(depth, seg_index):
+     node_str += indent + "\tos = \"artinchip\";\n"
+     node_str += indent + "\tload = <{}>;\n".format(seg_info[seg_index]["load"])
+     node_str += indent + "\tentry = <{}>;\n".format(seg_info[seg_index]["entry"])
++    node_str += indent + "\thash-1 {\n" + indent + "\t\talgo = \"crc32\";\n" + indent + "\t};\n"
++    node_str += indent + "\thash-2 {\n" + indent + "\t\talgo = \"md5\";\n" + indent + "\t};\n"
+     node_str += indent + "};\n"
+     return node_str
+ 

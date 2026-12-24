@@ -1,0 +1,19 @@
+.DS_Store
+__pycache__/
+*.pyc
+
+# made by openmosaic/tools/build.sh
+/.sdk/
+/.venv/
+/dist/
+
+# belongs to Livtra: never publish
+*.fmu
+/ToneCommand.app/
+/flash-backup/
+*.bin
+*.itb
+
+# local only: research notes and abandoned versions
+/MOSAIC_FINDINGS.md
+/reference/

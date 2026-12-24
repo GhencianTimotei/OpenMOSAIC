@@ -1,0 +1,18 @@
+import os
+Import('RTT_ROOT')
+Import('rtconfig')
+from building import *
+cwd = GetCurrentDir()
+src = Glob('*.c') + Glob('src/*/*.c') + Glob('src/*/*.cpp') + Glob('modules/*.c') + Glob('modules/*.cpp')
+# the SDK's I2S layer without its audio framework
+src += [File(os.path.join(cwd, '..', '..', '..', 'bsp', 'artinchip', 'hal', 'i2s', 'hal_i2s.c'))]
+CPPPATH = [cwd, os.path.join(cwd, 'include'),
+           os.path.join(cwd, 'include', 'vst2'),
+           os.path.join(cwd, 'src', 'control'), os.path.join(cwd, 'src', 'usb'),
+           os.path.join(cwd, 'src', 'ui')]
+CFLAGS = ' -c -ffunction-sections'
+if GetDepend(['LPKG_USING_CHERRYUSB']):
+    CFLAGS += ' -DOM_USE_CHERRYUSB'
+CXXFLAGS = ' -std=gnu++14 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit -Wno-multichar'
+group = DefineGroup('Applications', src, depend=[''], CPPPATH=CPPPATH, CFLAGS=CFLAGS, CXXFLAGS=CXXFLAGS)
+Return('group')
