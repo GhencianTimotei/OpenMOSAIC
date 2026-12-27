@@ -127,4 +127,13 @@ Tests that need no pedal: `sh openmosaic/host/test.sh` and, in `app`, `flutter t
 
 ## Licence
 
-[MIT](LICENSE), except parts by others, see [THIRD_PARTY.md](THIRD_PARTY.md). Product names belong to their owners and only describe what a module is modelled on or works with.
+Copyright (C) 2026 Timo Ghencian
+
+OpenMOSAIC is free software under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only), without any warranty. Parts by others keep their own licences, see [THIRD_PARTY.md](THIRD_PARTY.md).
+
+**Commercial use:** you may use and sell OpenMOSAIC, changed or not, as long as you follow the GPL: whoever gets it from you must also get the complete source, including your changes, under the same licence. **To use it in a closed product, or in any other way the GPL does not allow, you need the author's written permission first.** Open an [issue](https://github.com/GhencianTimotei/OpenMOSAIC/issues) to ask for a separate licence.
+
+**Contributions:** by sending changes you agree that they are published under the GPL, and that the author may also include them in such separate licences.
+
+Versions up to commit `fe7cdaa` were published under the MIT licence.
+Product names belong to their owners and only describe what a module is modelled on or works with.

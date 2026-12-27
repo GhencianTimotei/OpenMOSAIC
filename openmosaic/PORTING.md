@@ -42,7 +42,7 @@ gate 8, comp 8, drive 51, amp 47, cab 32, eq 19, warmth (VST, double precision) 
 ## Test before flashing
 `sh host/test.sh` runs every module on your computer: silence decay, extreme settings, on/off, 1500 random chain edits, and the on-screen interface. `SHOTS=folder` saves the screens as pictures. On the pedal, `om` in the serial shell lists the chain with each module's time.
 
-Check each plugin's licence before you share a build.
+Check each plugin's licence before you share a build: the firmware is under the GPL version 3, so the plugin's licence must be compatible with it.
 
 ## Its picture on the pedal
 A new module works at once: the main page draws a plain pedal in the colour of its category. For a picture of its own, give it a face in the app (`app/lib/ui/face.dart`) and run `tools/make_assets.py` (its first lines say how).

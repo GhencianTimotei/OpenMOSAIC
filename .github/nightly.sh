@@ -19,6 +19,8 @@ notes)
     echo
     echo "**Mac:** unzip and open OpenMOSAIC. It is not signed by Apple: the first time, macOS refuses to open it. Allow it under System Settings > Privacy & Security > Open Anyway."
     echo
+    echo "Licence: GNU GPL version 3. The source is the commit above; parts by others are listed in THIRD_PARTY.md."
+    echo
     echo "### Changes${2:+ since $2}"
     echo
     git log --no-merges --max-count=100 --format='- %s (%h)' ${2:+"$2..HEAD"} ;;
