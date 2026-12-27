@@ -127,7 +127,7 @@ Tests that need no pedal: `sh openmosaic/host/test.sh` and, in `app`, `flutter t
 
 ## Licence
 
-Copyright (C) 2026 Timo Ghencian
+Copyright (C) 2026 Timotei Ghencian
 
 OpenMOSAIC is free software under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only), without any warranty. Parts by others keep their own licences, see [THIRD_PARTY.md](THIRD_PARTY.md).
 
