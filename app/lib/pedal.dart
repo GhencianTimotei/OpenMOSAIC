@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+import 'backup.dart';
 import 'protocol.dart';
 import 'transport.dart';
 import 'wav.dart';
@@ -362,6 +363,83 @@ class Pedal extends ChangeNotifier {
 
   Future<String?> eraseNam(int place) async => await _ask(Op.namErase, (w) => w.u7(place)) == 0 ? null : 'The pedal could not delete the capture';
 
+  /// Reads every preset as it is stored; the chain keeps playing. Throws a
+  /// [FormatException] that says what went wrong.
+  Future<Backup> backup() => _alone(() async {
+    final out = <int, Uint8List>{};
+    for (var i = 0; i < presets.length; i++) {
+      if (presets[i].isNotEmpty) {
+        final d = await _readPreset(i, first: out.isEmpty);
+        if (d.isNotEmpty) out[i] = d;
+      }
+      _step((i + 1) / presets.length);
+    }
+    if (out.isEmpty) throw const FormatException('There are no presets on the pedal yet');
+    return Backup(out, DateTime.now());
+  });
+
+  Future<Uint8List> _readPreset(int i, {required bool first}) async {
+    const lost = FormatException('The pedal stopped answering. Check the cable and try again.');
+    final out = BytesBuilder();
+    for (;;) {
+      final at = out.length;
+      _wanted = (i, at);
+      if (await _ask(
+            Op.presetRead,
+            (w) => w
+              ..u7(i)
+              ..u14(at),
+          ) !=
+          0) {
+        throw first && at == 0 && link == Link.ready ? const FormatException('The firmware on the pedal is too old for backups. Update it first.') : lost;
+      }
+      final (size, piece) = _piece!;
+      out.add(piece);
+      if (out.length == size) return out.takeBytes();
+      if (piece.isEmpty || out.length > size) throw lost;
+    }
+  }
+
+  /// Puts the presets of a backup back into their places. Others stay.
+  Future<void> restoreAll(Backup b) => _alone(() async {
+    var done = 0;
+    if (b.presets.isEmpty) return;
+    String where() => done == 0 ? 'Nothing was changed.' : '$done of ${b.presets.length} presets are restored. Try again to get the rest.';
+    // also finds out whether the pedal knows these commands, before anything changes
+    await _readPreset(b.presets.keys.first, first: true);
+    for (final e in b.presets.entries) {
+      final d = e.value;
+      for (var at = 0; at < d.length; at += 42) {
+        final r = await _ask(
+          Op.presetPiece,
+          (w) => w
+            ..u14(at)
+            ..bytes(d.skip(at).take(42).toList()),
+        );
+        if (r != 0) throw FormatException('The pedal stopped answering. ${where()}');
+      }
+      final r = await _ask(
+        Op.presetStore,
+        (w) => w
+          ..u7(e.key)
+          ..u14(d.length)
+          ..u32(checksum(d)),
+      );
+      if (r != 0) throw FormatException('The pedal could not save ${presetId(e.key)} ${presetName(d)}. ${where()}');
+      _step(++done / b.presets.length);
+    }
+  });
+
+  Future<T> _alone<T>(Future<T> Function() work) async {
+    if (progress != null) throw const FormatException('The pedal is still busy with another file');
+    _step(0);
+    try {
+      return await work();
+    } finally {
+      _step(null);
+    }
+  }
+
   void _step(double? v) {
     progress = v;
     if (!_disposed) notifyListeners();
@@ -378,7 +456,9 @@ class Pedal extends ChangeNotifier {
     return null;
   }
 
-  static const _patience = {Op.irSave: 2500, Op.irErase: 2500, Op.namSave: 30000, Op.namErase: 2500};
+  static const _patience = {Op.irSave: 2500, Op.irErase: 2500, Op.namSave: 30000, Op.namErase: 2500, Op.presetStore: 2500};
+  (int, int)? _wanted;
+  (int, Uint8List)? _piece;
   (int, Completer<int>)? _answer;
   bool _disposed = false;
 
@@ -496,7 +576,7 @@ class Pedal extends ChangeNotifier {
         _maybeReady();
       case Op.isResult:
         final op = r.u7(), e = r.u7();
-        if (op >= Op.irBegin && op <= Op.namErase) {
+        if (op >= Op.irBegin && op <= Op.presetStore) {
           if (_answer?.$1 == op && !_answer!.$2.isCompleted) _answer!.$2.complete(e);
           return;
         }
@@ -514,6 +594,11 @@ class Pedal extends ChangeNotifier {
       case Op.isNams:
         nams = [for (var n = r.u7(); n > 0; n--) r.str()];
         notifyListeners();
+      case Op.isPreset:
+        final i = r.u7(), size = r.u14(), at = r.u14();
+        if (_answer?.$1 != Op.presetRead || _answer!.$2.isCompleted || _wanted != (i, at)) return;
+        _piece = (size, r.bytes());
+        _answer!.$2.complete(0);
       case Op.isSystem:
         for (var i = 0; i < _sys.length; i++) {
           _sys[i] = r.u14();

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+import 'backup.dart';
 import 'protocol.dart';
 import 'transport.dart';
 import 'nam.dart';
@@ -133,6 +135,41 @@ class DemoTransport implements Transport {
       _value(n, p);
     }
   }
+
+  /// As om_preset.c packs them.
+  Uint8List _pack(int i) {
+    final b = BytesBuilder(), l = _store[i]!;
+    Uint8List f(double v) => (ByteData(4)..setFloat32(0, v, Endian.little)).buffer.asUint8List();
+    b
+      ..add([1, l.length])
+      ..add([for (var k = 0; k < 16; k++) k < _names[i].length ? _names[i].codeUnitAt(k) : 0])
+      ..add(f(sys[6] / 10));
+    for (final n in l) {
+      final id = _specs[n.mod].id;
+      b
+        ..add([id.length, ...id.codeUnits, (n.on ? 1 : 0) | n.foot << 1, n.values.length])
+        ..add([for (final v in n.values) ...f(v)]);
+    }
+    return b.toBytes();
+  }
+
+  void _unpack(int i, Uint8List d) {
+    final v = ByteData.sublistView(d), l = <_N>[];
+    var p = 22;
+    for (var k = 0; k < d[1]; k++) {
+      final id = String.fromCharCodes(d, p + 1, p + 1 + d[p]);
+      p += 1 + d[p];
+      final flags = d[p++], n = d[p++];
+      final values = [for (var j = 0; j < n; j++) v.getFloat32(p + 4 * j, Endian.little)];
+      p += 4 * n;
+      l.add(_N(_next++, _specs.indexWhere((s) => s.id == id), values, on: flags & 1 != 0, foot: flags >> 1 & 3));
+    }
+    _store[i] = l;
+    _names[i] = presetName(d);
+    if (_current == i) _changed = true;
+  }
+
+  final _incoming = Uint8List(presetMaxBytes);
 
   void _presets() => _say(Op.isPresets, (w) {
     w
@@ -308,6 +345,25 @@ class DemoTransport implements Transport {
         _irs[8 + r.u7()] = '';
         _result(op);
         _irList();
+      case Op.presetRead:
+        final i = r.u7(), at = r.u14(), d = _store.containsKey(i) ? _pack(i) : Uint8List(0);
+        _say(
+          Op.isPreset,
+          (w) => w
+            ..u7(i)
+            ..u14(d.length)
+            ..u14(at)
+            ..bytes(d.skip(at).take(420).toList()),
+        );
+      case Op.presetPiece:
+        _incoming.setAll(r.u14(), r.bytes());
+        _result(op);
+      case Op.presetStore:
+        final i = r.u7(), d = Uint8List.sublistView(_incoming, 0, r.u14());
+        if (r.u32() != checksum(d)) return _result(op, 66);
+        _unpack(i, d);
+        _result(op);
+        _presets();
       case Op.system:
         final k = r.u7();
         sys[k] = r.u14();

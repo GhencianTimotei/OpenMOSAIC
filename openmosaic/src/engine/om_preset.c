@@ -177,6 +177,39 @@ int om_preset_erase(int i)
     if (s_cur == i) s_cur = -1;
     return 0;
 }
+const uint8_t *om_preset_read(int i, unsigned *len)
+{
+    int n = om_preset_name(i) ? om_store_get(key(i), s_blob, sizeof s_blob) : 0;
+    *len = n > 0 ? (unsigned)n : 0;
+    return n > 0 ? s_blob : 0;
+}
+static int valid(const uint8_t *d, unsigned len)
+{
+    unsigned p = 22;
+    float f;
+    if (len < p || len > OM_STORE_MAX || d[0] != VERSION || d[1] > OM_NODES_MAX || !d[2]) return 0;
+    for (unsigned i = 0; i < OM_NAME_LEN && d[2 + i]; i++) if (d[2 + i] < 0x20 || d[2 + i] > 0x7e) return 0;
+    for (int i = 0; i < d[1]; i++) {
+        if (p + 1 > len || (p += 1u + d[p]) + 2 > len) return 0;
+        unsigned k = d[p + 1];
+        p += 2;
+        if (p + 4 * k > len) return 0;
+        for (; k; k--, p += 4) { memcpy(&f, d + p, 4); if (!isfinite(f)) return 0; }
+    }
+    return p == len;
+}
+int om_preset_write(int i, const uint8_t *d, unsigned len)
+{
+    if (i < 0 || i >= OM_PRESETS) return -1;
+    if (!valid(d, len)) return -2;
+    /* the same again: spare the flash */
+    if (!(om_preset_name(i) && om_store_get(key(i), s_blob, sizeof s_blob) == (int)len && !memcmp(s_blob, d, len))) {
+        if (om_store_put(key(i), d, len)) return -1;
+        if (s_cur == i) s_rev = om_engine_rev() - 1;        /* what plays now is no longer what is saved */
+    }
+    memset(s_name[i], 0, sizeof s_name[i]); memcpy(s_name[i], d + 2, OM_NAME_LEN);
+    return 0;
+}
 int om_preset_step(int dir)
 {
     int from = s_cur < 0 ? (dir > 0 ? -1 : OM_PRESETS) : s_cur;

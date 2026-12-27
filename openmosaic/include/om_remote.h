@@ -36,6 +36,11 @@
  *   35 piece(u14) 11 weights(f32)        one of 171 pieces       47
  *   36 place(u7) name(str, up to 15)     save it there, takes up to some seconds   47 (66: unusable)
  *   37 place(u7)                         delete it               47
+ *   38 preset(u7) from(u14)              read a stored preset    53; the chain stays as it is
+ *   39 from(u14) bytes                   a piece of a stored preset, up to 42 bytes  47
+ *   3A preset(u7) size(u14) check(u32)   store the pieces there  47 (66: not a preset or incomplete)
+ *        bytes come in groups of 7: first their top bits (bit 0 = first byte), then the low 7 bits of each
+ *        check: FNV-1a of the bytes, sent like an f32
  *
  * While watched the pedal sends everything once and then what changes, whoever
  * changed it. It stops 3 s after the last "watch".
@@ -45,6 +50,7 @@
  *   50 current(u7, 0 = none, 1 = first) changed(u7) count(u7) name(str)...
  *   51 built in(u7) count(u7) name(str)...     impulse responses, empty name = empty place
  *   52 count(u7) name(str)...               captures, empty name = empty place
+ *   53 preset(u7) size(u14) from(u14) bytes   up to 420 bytes of it; size 0 = empty place
  *   58 value(u14) for each key OM_R_...
  *   5F in left, in right, out (u7, dB + 100), load % (u7), pitch in Hz (f32, 0 = none)
  *   5E count(u7) { in, out (u7, dB + 100), reduction (u7, dB x 2), flags(u7) }...   in the order of the chain

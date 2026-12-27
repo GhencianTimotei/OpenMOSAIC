@@ -19,6 +19,7 @@ The app ends up in `build/macos/Build/Products/Release/OpenMOSAIC.app`. It is si
 - Left/right arrow: other module. Space: on/off. Cmd-D: duplicate. Backspace: remove. Cmd-S: save. Esc: close the tuner.
 - *Cab IR*: choose a cabinet in the list on the right. *Load WAV* puts an impulse response of your own into the pedal (8 places).
 - *NAM*: *Load NAM* puts a Neural Amp Modeler capture into the pedal (8 places). Only A2 files work: they contain a version small enough for it.
+- *Pedal settings > All presets*: *Back up* saves all presets to a `.mosaicbackup` file, *Restore* puts them back into their places; presets in other places and the chain you hear stay. Settings, impulse responses and captures are not in the file. Needs firmware from 27 December 2026 or newer.
 - No pedal? The start screen offers a demo. *Leave demo* ends it, and so does plugging in the pedal. `--dart-define=DEMO=true` starts with it.
 
 | | |
@@ -29,6 +30,7 @@ The app ends up in `build/macos/Build/Products/Release/OpenMOSAIC.app`. It is si
 | `lib/demo.dart`, `assets/demo.txt` | demo pedal, recorded from a real one |
 | `lib/wav.dart` | impulse responses from WAV files |
 | `lib/nam.dart` | captures from .nam files |
+| `lib/backup.dart` | the backup file: JSON, each preset byte for byte as the pedal stores it (`om_preset.c`) |
 | `tool/record_demo.py` | renews `assets/demo.txt` from the connected pedal after modules changed |
 | `lib/ui/` | screens; `face.dart` has the look of every module, `hardware.dart` the knobs, sliders and switches |
 | `tool/icon.py` | draws the app icon (needs Pillow) |

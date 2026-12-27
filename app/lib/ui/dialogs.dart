@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../backup.dart';
 import '../pedal.dart';
 import '../protocol.dart';
 import 'look.dart';
@@ -36,6 +37,119 @@ Future<bool> askErase(BuildContext context, Pedal p, int i) =>
 
 Future<bool> askEraseFile(BuildContext context, String name, String what, String without) =>
     _ask(context, 'Delete $name?', 'The $what is deleted on the pedal. Presets that use it play without $without then. This can\'t be undone.', 'Delete');
+
+Future<bool> askRestore(BuildContext context, Pedal p, Backup b) {
+  String list(Iterable<int> places, String Function(int) name) => [for (final i in places) '${presetId(i)} ${name(i)}'].join(', ');
+  final lost = b.presets.keys.where((i) => p.presets[i].isNotEmpty), n = b.presets.length;
+  return _ask(
+    context,
+    'Restore $n preset${n == 1 ? '' : 's'}?',
+    '${b.day.isEmpty ? 'The backup has' : 'The backup of ${b.day} has'} ${list(b.presets.keys, (i) => presetName(b.presets[i]!))}.\n\n'
+        '${lost.isEmpty ? 'These places are free on the pedal.' : 'This replaces ${list(lost, (i) => p.presets[i])} on the pedal, which can\'t be undone.'}'
+        ' Presets in other places stay, and so does the chain you hear now.',
+    'Restore',
+  );
+}
+
+/// Saves all presets to a file and brings them back.
+class BackupRow extends StatefulWidget {
+  const BackupRow(this.p, {super.key});
+  final Pedal p;
+  @override
+  State<BackupRow> createState() => _BackupRowState();
+}
+
+class _BackupRowState extends State<BackupRow> {
+  static const _files = MethodChannel('mosaic/files'), _type = 'mosaicbackup';
+  String? _said;
+  Pedal get p => widget.p;
+
+  Future<void> _do(Future<String?> Function() work) async {
+    setState(() => _said = null);
+    String? t;
+    try {
+      t = await work();
+    } on FormatException catch (e) {
+      t = e.message;
+    } on PlatformException catch (e) {
+      t = e.message ?? 'This file can\'t be used';
+    } on MissingPluginException {
+      t = 'Backups work in the Mac app only, so far';
+    }
+    if (t == null) return;
+    if (mounted) {
+      setState(() => _said = t);
+    } else {
+      p.problems.add(t); // the settings were closed meanwhile
+    }
+  }
+
+  Future<String?> _save() async {
+    final b = await p.backup(), n = b.presets.length;
+    final file = await _files.invokeMethod<String>('save', {'type': _type, 'name': 'MOSAIC presets ${b.day}.$_type', 'bytes': b.encode()});
+    return file == null ? null : '$n preset${n == 1 ? '' : 's'} saved to $file';
+  }
+
+  Future<String?> _restore() async {
+    final f = await _files.invokeMapMethod<String, Object?>('open', {'type': _type, 'message': 'Choose a backup of presets'});
+    if (f == null || !mounted) return null;
+    final b = Backup.parse(f['bytes']! as Uint8List), n = b.presets.length;
+    if (!await askRestore(context, p, b)) return null;
+    await p.restoreAll(b);
+    return '$n preset${n == 1 ? '' : 's'} restored';
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: p,
+    builder: (context, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          runSpacing: 6,
+          children: [
+            const SizedBox(
+              width: 150,
+              child: Text('All presets', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            ),
+            if (p.progress == null)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Btn(onPanel: true, icon: Icons.save_alt_rounded, label: 'Back up', onTap: () => _do(_save)),
+                  const SizedBox(width: 8),
+                  Btn(onPanel: true, icon: Icons.settings_backup_restore_rounded, label: 'Restore', onTap: () => _do(_restore)),
+                ],
+              )
+            else
+              SizedBox(
+                width: 240,
+                height: 36,
+                child: Center(
+                  child: LinearProgressIndicator(
+                    value: p.progress,
+                    color: Look.warm,
+                    backgroundColor: Colors.black26,
+                    semanticsLabel: 'Working with the pedal',
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            _said ?? 'Impulse responses and captures you loaded are not part of the backup.',
+            style: TextStyle(fontSize: 13, height: 1.4, color: _said == null ? Look.soft : Look.warm),
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
 Future<String?> askFileName(BuildContext context, String what, String file) {
   final s = file.replaceAll(RegExp(r'[^ -~]'), '').trim();
@@ -209,6 +323,8 @@ void showSettings(BuildContext context, Pedal p) => showDialog<void>(
                 row('Bluetooth volume', slide(Sys.bluetoothVolume, 0, 100, '${p.sys(Sys.bluetoothVolume)}%')),
                 row('Footswitches', choice(Sys.foot, const ['Modules', 'Presets'])),
                 row('Tempo', slide(Sys.tempo, 30, 300, '${p.tempo.toStringAsFixed(p.sys(Sys.tempo) % 10 == 0 ? 0 : 1)} BPM', 10)),
+                const SizedBox(height: 10),
+                BackupRow(p),
                 const SizedBox(height: 14),
                 Align(
                   alignment: Alignment.centerRight,

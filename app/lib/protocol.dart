@@ -13,6 +13,7 @@ abstract final class Op {
   static const load = 0x20, save = 0x21, erase = 0x22, system = 0x28;
   static const irBegin = 0x30, irPiece = 0x31, irSave = 0x32, irErase = 0x33, isIrs = 0x51;
   static const namBegin = 0x34, namPiece = 0x35, namSave = 0x36, namErase = 0x37, isNams = 0x52;
+  static const presetRead = 0x38, presetPiece = 0x39, presetStore = 0x3A, isPreset = 0x53;
   static const isHello = 0x41, isModule = 0x42, isParam = 0x43, isChain = 0x44, isValue = 0x46, isResult = 0x47;
   static const isPresets = 0x50, isSystem = 0x58, isNodeMeters = 0x5E, isMeters = 0x5F;
 }
@@ -38,6 +39,25 @@ class Writer {
     }
   }
 
+  void u32(int v) {
+    for (var i = 0; i < 5; i++, v >>= 7) {
+      u7(v);
+    }
+  }
+
+  /// Groups of 7: their top bits first, then the rest of each.
+  void bytes(List<int> d) {
+    for (var i = 0; i < d.length; i += 7) {
+      final g = d.skip(i).take(7).toList();
+      var top = 0;
+      for (final (k, b) in g.indexed) {
+        top |= (b >> 7) << k;
+      }
+      u7(top);
+      g.forEach(u7);
+    }
+  }
+
   void str(String s) {
     final c = [for (final x in s.codeUnits) x < 0x20 || x > 0x7E ? 0x3F : x];
     u7(c.length);
@@ -57,12 +77,32 @@ class Reader {
   int get op => _d[4];
   int u7() => _p < _d.length - 1 ? _d[_p++] : throw const FormatException('message too short');
   int u14() => u7() | u7() << 7;
+  int u32() {
+    var v = 0;
+    for (var i = 0; i < 5; i++) {
+      v |= u7() << (7 * i);
+    }
+    return v & 0xFFFFFFFF;
+  }
+
   double f32() {
     var v = 0;
     for (var i = 0; i < 5; i++) {
       v |= u7() << (7 * i);
     }
     return (ByteData(4)..setUint32(0, v & 0xFFFFFFFF)).getFloat32(0);
+  }
+
+  /// All the bytes that are left.
+  Uint8List bytes() {
+    final out = BytesBuilder();
+    while (_p < _d.length - 1) {
+      final top = u7();
+      for (var k = 0; k < 7 && _p < _d.length - 1; k++) {
+        out.addByte(u7() | (top >> k & 1) << 7);
+      }
+    }
+    return out.toBytes();
   }
 
   String str() => String.fromCharCodes([for (var n = u7(); n > 0; n--) u7()]);

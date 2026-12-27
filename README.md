@@ -49,7 +49,7 @@ Not made, supported or approved by Livtra. Flashing replaces the original firmwa
 - USB audio: record the pedal, or play the computer through the effects
 - MIDI over USB: presets, switches, all knobs, tap tempo
 - Bluetooth audio in, for backing tracks
-- Mac app: drag modules, turn knobs, watch levels, name and save presets, load impulse responses and captures
+- Mac app: drag modules, turn knobs, watch levels, name and save presets, back up and restore all of them, load impulse responses and captures
 
 **For developers**
 - One C or C++ file per module; a VST 2 style layer compiles the source of simple plugins
@@ -83,7 +83,7 @@ PATH="$PWD/.venv/bin:$PATH" zsh openmosaic/tools/usb_flash.sh ~/Downloads/OpenMO
 
 The pedal goes to update mode, the image is written, read back and compared, and the pedal restarts. `=== OpenMOSAIC ready ===` at the end means it worked. If the comparison fails, the pedal stays in update mode: run the command again.
 
-This works from the original firmware too. From OpenMOSAIC to a newer one, presets, impulse responses and captures stay.
+This works from the original firmware too. From OpenMOSAIC to a newer one, presets, impulse responses and captures stay. Still, a backup of the presets is quickly made: *Pedal settings > Back up* in the Mac app.
 
 **If it does not start:** after three failed starts the pedal goes to update mode by itself. Then run the same command again. The bootloader is never touched. If only the saved chain makes trouble, hold SELECTOR while switching on.
 

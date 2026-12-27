@@ -7,6 +7,7 @@
 #include "om_nam.h"
 #include "om_preset.h"
 #include "om_remote.h"
+#include "om_store.h"
 #include "om_tuner.h"
 
 /* ---- in: messages waiting for the control thread -------------------------- */
@@ -240,6 +241,42 @@ static int name_of(const uint8_t *d, unsigned n, char *t, unsigned size)        
     return ok;
 }
 static float f32_of(const uint8_t *d) { uint32_t v = 0; float f; for (int i = 0; i < 5; i++) v |= (uint32_t)d[i] << (7 * i); memcpy(&f, &v, 4); return f; }
+static uint8_t s_piece[OM_STORE_MAX];       /* a preset coming in */
+static void send_preset(unsigned i, unsigned from)
+{
+    unsigned len, e;
+    const uint8_t *b = om_preset_read((int)i, &len);
+    begin(0x53); u7(i); u14(len); u14(from);
+    if (from > len) from = len;
+    e = len - from > 420 ? from + 420 : len;
+    for (; from < e; from += 7) {
+        unsigned k = e - from > 7 ? 7 : e - from, top = 0;
+        for (unsigned j = 0; j < k; j++) top |= (unsigned)(b[from + j] >> 7) << j;
+        u7(top); for (unsigned j = 0; j < k; j++) u7(b[from + j]);
+    }
+    end();
+}
+static int take_piece(const uint8_t *d, unsigned n)     /* op, from, bytes */
+{
+    if (n < 5) return -9;
+    unsigned at = d[1] | (unsigned)d[2] << 7;
+    for (unsigned i = 3, k = 0, top = 0; i < n; i++, k = (k + 1) & 7) {
+        if (!k) { top = d[i]; continue; }
+        if (at >= sizeof s_piece) return -9;
+        s_piece[at++] = (uint8_t)(d[i] | (top >> (k - 1) & 1) << 7);
+    }
+    return 0;
+}
+static int store_preset(const uint8_t *d, unsigned n)   /* op, preset, size, check */
+{
+    if (n != 9) return -9;
+    unsigned len = d[2] | (unsigned)d[3] << 7;
+    uint32_t h = 2166136261u, want = 0;
+    for (int i = 0; i < 5; i++) want |= (uint32_t)d[4 + i] << (7 * i);
+    if (len > sizeof s_piece) return -2;
+    for (unsigned i = 0; i < len; i++) h = (h ^ s_piece[i]) * 16777619u;
+    return h == want ? om_preset_write(d[1], s_piece, len) : -2;
+}
 static void command(const uint8_t *d, unsigned n, uint32_t now)
 {
     unsigned op = d[0], a = n > 1 ? d[1] : 0, id = n > 2 ? d[1] | (unsigned)d[2] << 7 : 0;
@@ -299,6 +336,9 @@ static void command(const uint8_t *d, unsigned n, uint32_t now)
         return;
     }
     case 0x37: answer(op, n == 2 ? om_nam_erase((int)a) : -9); break;
+    case 0x38: if (n == 4 && a < OM_PRESETS) send_preset(a, d[2] | (unsigned)d[3] << 7); else answer(op, -9); return;
+    case 0x39: answer(op, take_piece(d, n)); return;
+    case 0x3A: answer(op, store_preset(d, n)); break;
     case 0x28: if (n == 4) setting(a, d[2] | (unsigned)d[3] << 7); break;
     default: return;
     }
