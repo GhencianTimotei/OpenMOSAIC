@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -145,14 +146,21 @@ class Snapshot {
 /// The pedal as the app sees it. Everything shown comes from the pedal; what
 /// changes there, by a knob or a footswitch, changes here too.
 class Pedal extends ChangeNotifier {
-  Pedal(this._transport) {
-    _transport.connected.addListener(_plug);
-    _sub = _transport.received.listen(_bytes);
+  Pedal(this.transport, {this.memory}) {
+    transport.connected.addListener(_plug);
+    _sub = transport.received.listen(_bytes);
     _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
     _plug();
   }
 
-  final Transport _transport;
+  final Transport transport;
+
+  /// Where to keep the descriptions of the modules. They come with the firmware
+  /// and take most of the time to read, over Bluetooth several seconds.
+  final Directory? memory;
+  final _about = <int, List<Uint8List>>{};
+  int? _check;
+  bool _recalling = false;
   late final StreamSubscription<Uint8List> _sub;
   late final Timer _timer;
   Timer? _flush;
@@ -160,6 +168,9 @@ class Pedal extends ChangeNotifier {
   final _pending = <(int, int), double>{};
   final _clock = Stopwatch()..start();
   int _heard = 0, _asked = 0;
+
+  /// When the last piece arrived that was still missing.
+  int _news = 0;
 
   Link link = Link.none;
   final modules = <ModuleSpec>[];
@@ -199,7 +210,7 @@ class Pedal extends ChangeNotifier {
   void _send(int op, [void Function(Writer w)? fill]) {
     final w = Writer(op);
     fill?.call(w);
-    _transport.send(w.done());
+    transport.send(w.done());
   }
 
   void set(Node n, Param p, double v) {
@@ -339,7 +350,7 @@ class Pedal extends ChangeNotifier {
   /// [begin], and the two commands after it: piece and save.
   Future<String?> _sendFile(int begin, String what, int place, String name, int pieces, void Function(Writer w, int k) piece) async {
     if (progress != null) return 'Another file is being sent';
-    final failed = 'The pedal did not take the $what. Check the cable and try again.';
+    final failed = 'The pedal did not take the $what. Check the connection and try again.';
     try {
       _step(0);
       if (await _ask(begin) != 0) return failed;
@@ -379,7 +390,7 @@ class Pedal extends ChangeNotifier {
   });
 
   Future<Uint8List> _readPreset(int i, {required bool first}) async {
-    const lost = FormatException('The pedal stopped answering. Check the cable and try again.');
+    const lost = FormatException('The pedal stopped answering. Check the connection and try again.');
     final out = BytesBuilder();
     for (;;) {
       final at = out.length;
@@ -450,7 +461,9 @@ class Pedal extends ChangeNotifier {
     for (var i = 0; i < 3 && !_disposed && link == Link.ready; i++) {
       final c = _answer = (op, Completer<int>());
       _send(op, fill);
-      final e = await c.$2.future.then<int?>((e) => e).timeout(Duration(milliseconds: _patience[op] ?? 500), onTimeout: () => null);
+      final e = await c.$2.future
+          .then<int?>((e) => e)
+          .timeout(Duration(milliseconds: (_patience[op] ?? 500) + (transport.isWireless ? 3000 : 0)), onTimeout: () => null);
       if (e != null) return e;
     }
     return null;
@@ -478,7 +491,7 @@ class Pedal extends ChangeNotifier {
   void _plug() {
     _assembler.reset();
     _asked = 0;
-    link = _transport.connected.value ? Link.asking : Link.none;
+    link = transport.connected.value ? Link.asking : Link.none;
     if (link == Link.asking) _tick();
     notifyListeners();
   }
@@ -489,13 +502,17 @@ class Pedal extends ChangeNotifier {
       case Link.none:
         return;
       case Link.asking || Link.unsupported:
+        // Bluetooth may keep an answer for a second or two; asking more often makes it later
+        if (transport.isWireless && _asked++ % 3 != 0 && _asked != 18) return;
+        if (!transport.isWireless) _asked++;
         _send(Op.hello);
-        if (++_asked == 6) {
+        if (_asked == (transport.isWireless ? 18 : 6)) {
           link = Link.unsupported;
           notifyListeners();
         }
       case Link.loading:
-        if (now - _heard > 700) {
+        if (now - _heard > (transport.isWireless ? 3000 : 700) || now - _news > (transport.isWireless ? 2000 : 4000)) {
+          _news = now;
           final missing = [
             for (var i = 0; i < _moduleCount; i++)
               if (i >= modules.length || !modules[i].complete) i,
@@ -505,13 +522,13 @@ class Pedal extends ChangeNotifier {
           } else {
             _describe(missing.first);
           }
-          if (now - _heard > 3000) _restart();
+          if (now - _heard > (transport.isWireless ? 10000 : 3000)) _restart();
         } else if (_moduleCount > 0 && modules.length == _moduleCount) {
           _send(Op.watch, (w) => w.u7(0));
         }
       case Link.ready:
         _send(Op.watch, (w) => w.u7(0));
-        if (now - _heard > 2500) _restart();
+        if (now - _heard > (transport.isWireless ? 8000 : 2500)) _restart();
     }
   }
 
@@ -524,7 +541,16 @@ class Pedal extends ChangeNotifier {
 
   void _describe(int from) {
     if (modules.length > from) modules.removeRange(from, modules.length);
-    for (var i = from; i < _moduleCount; i++) {
+    _nextModule = from;
+    _describeMore();
+  }
+
+  /// Few at a time, so that nothing piles up on a slow link.
+  int _nextModule = 0;
+  void _describeMore() {
+    final done = modules.where((m) => m.complete).length;
+    for (; _nextModule < _moduleCount && _nextModule < done + 4; _nextModule++) {
+      final i = _nextModule;
       _send(Op.describe, (w) => w.u7(i));
     }
   }
@@ -553,25 +579,35 @@ class Pedal extends ChangeNotifier {
         r.str();
         _moduleCount = r.u7();
         maxNodes = r.u7();
+        r.u7();
+        _check = r.atEnd ? null : r.u32();
         link = Link.loading;
+        _news = _heard;
         _clear();
-        _describe(0);
+        if (!_recall()) _describe(0);
         notifyListeners();
       case Op.isModule:
         final i = r.u7();
-        if (i == modules.length) modules.add(ModuleSpec(i, r.str(), r.str(), r.str(), r.u7()));
+        if (i == modules.length) {
+          modules.add(ModuleSpec(i, r.str(), r.str(), r.str(), r.u7()));
+          _about[i] = [r.message];
+        }
+        _news = _heard;
         _described();
       case Op.isParam:
         final m = r.u7(), i = r.u7();
         if (m >= modules.length || i != modules[m].params.length) return;
         final type = ParamType.values[r.u7().clamp(0, ParamType.values.length - 1)];
+        _about[m]!.add(r.message);
         modules[m].params.add(ParamSpec(i, type, r.f32(), r.f32(), r.f32(), r.str(), r.str(), [for (var n = r.u7(); n > 0; n--) r.str()]));
+        _news = _heard;
         _described();
       case Op.isChain:
         _chain(r);
       case Op.isValue:
         final n = node(r.u14()), i = r.u7();
         if (n == null || i >= n.params.length) return;
+        if (!n.params[i].known) _news = _heard;
         n.params[i]._fromPedal(r.f32(), r.str());
         _maybeReady();
       case Op.isResult:
@@ -645,8 +681,40 @@ class Pedal extends ChangeNotifier {
   };
 
   void _described() {
+    if (link == Link.loading) _describeMore();
     if (link == Link.loading && modules.length == _moduleCount && modules.every((m) => m.complete)) {
+      _keep();
       _send(Op.watch, (w) => w.u7(1));
+    }
+  }
+
+  File? get _file => memory == null || _check == null ? null : File('${memory!.path}/modules-${_check!.toRadixString(16)}.bin');
+
+  /// Takes the descriptions from the memory. The pedal's checksum tells whether they are the right ones.
+  bool _recall() {
+    _recalling = true;
+    try {
+      final d = _file?.readAsBytesSync();
+      if (d == null || checksum(d) != _check) return false;
+      _nextModule = _moduleCount; // nothing to ask for
+      SysexAssembler().feed(d).forEach((m) => _message(Reader(m)));
+      return modules.length == _moduleCount && modules.every((m) => m.complete);
+    } on Exception {
+      return false; // not there yet
+    } finally {
+      _recalling = false;
+    }
+  }
+
+  void _keep() {
+    final f = _file;
+    if (f == null || _recalling) return;
+    final d = Uint8List.fromList([for (var i = 0; i < _moduleCount; i++) ...?_about[i]?.expand((m) => m)]);
+    if (checksum(d) != _check) return;
+    try {
+      f.writeAsBytesSync(d);
+    } on FileSystemException {
+      // then they are read again next time
     }
   }
 
@@ -684,6 +752,7 @@ class Pedal extends ChangeNotifier {
 
   void _clear() {
     modules.clear();
+    _about.clear();
     nodes = [];
     meters._nodes = const [];
     presets = List.filled(24, '');
@@ -699,8 +768,8 @@ class Pedal extends ChangeNotifier {
     _timer.cancel();
     _flush?.cancel();
     _sub.cancel();
-    _transport.connected.removeListener(_plug);
-    _transport.dispose();
+    transport.connected.removeListener(_plug);
+    transport.dispose();
     problems.close();
     super.dispose();
   }

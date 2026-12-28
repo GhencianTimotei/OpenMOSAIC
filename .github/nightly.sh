@@ -15,7 +15,7 @@ check)
 notes)
     echo "Built automatically from $(git rev-parse HEAD). Tested by the automatic tests only, not on a pedal."
     echo
-    echo "**Pedal:** \`zsh openmosaic/tools/usb_flash.sh OpenMOSAIC-firmware.itb\` with the pedal on and connected by USB (macOS, see the README). Presets stay."
+    echo "**Pedal:** download \`OpenMOSAIC-firmware.itb\`, then *Pedal settings > Firmware > Update from file* in the Mac app (see the README). Presets stay."
     echo
     echo "**Mac:** unzip and open OpenMOSAIC. It is not signed by Apple: the first time, macOS refuses to open it. Allow it under System Settings > Privacy & Security > Open Anyway."
     echo

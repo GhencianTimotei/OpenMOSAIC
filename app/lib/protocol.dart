@@ -75,6 +75,8 @@ class Reader {
   final Uint8List _d;
   int _p;
   int get op => _d[4];
+  Uint8List get message => _d;
+  bool get atEnd => _p >= _d.length - 1;
   int u7() => _p < _d.length - 1 ? _d[_p++] : throw const FormatException('message too short');
   int u14() => u7() | u7() << 7;
   int u32() {

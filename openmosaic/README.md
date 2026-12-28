@@ -39,7 +39,7 @@ Colors and brightness: `om_app_leds()` and `LED_ON` / `LED_DIM` in src/ui/om_app
 
 Master volume acts on the output only, not on the USB recording. 100% = unchanged, 50% = -12 dB.
 
-MIDI control works over USB. The same control over Bluetooth ("Mosaic Midi"; Bluetooth must be on under System) is built in but paused and unproven: no MIDI message has yet been received wirelessly. Any channel, except for the knobs. "On" or "pressed" means 64 or more.
+MIDI control works over USB. It works the same over Bluetooth ("Mosaic Midi"; Bluetooth must be on under System; the first time the phone or computer asks to pair). Any channel, except for the knobs. "On" or "pressed" means 64 or more.
 
 | Message | Does |
 |---|---|
@@ -62,7 +62,7 @@ Hold SELECTOR while switching on to start with the basic chain. This also happen
 
 Main page: the chain as pedals on a cable, with a strip below that shows every module's level in and out at once. System > *Main page* switches to *Grid*: all modules as named tiles with the same two levels. Red bars mean the module clipped. The settings page shows its knobs, eight at a time, the module's levels, and gain reduction for Compressor, Band Comp and Gate.
 
-Mac app: `../app`. It talks to the pedal over USB-MIDI SysEx, described in `include/om_remote.h`; anything else that can send SysEx can use the same messages. Not available over Bluetooth.
+Mac app: `../app`. It talks to the pedal by MIDI SysEx over USB or Bluetooth, described in `include/om_remote.h`; anything else that can send SysEx can use the same messages. One app at a time; the one on USB wins.
 
 System page: guitar input channel, computer sound (direct to the output, or through the effects), Bluetooth (off, direct, through the effects) and its volume, tempo, what A B C do, main page (pedals or grid), firmware update (DFU).
 

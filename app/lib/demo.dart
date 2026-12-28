@@ -21,7 +21,7 @@ class _N {
 
 /// A pretend pedal: tries the app without one, and tests it. It answers with
 /// module descriptions recorded from a real pedal (assets/demo.txt).
-class DemoTransport implements Transport {
+class DemoTransport extends Transport {
   DemoTransport(String recording) {
     for (final line in recording.split('\n').where((l) => l.isNotEmpty)) {
       final m = Uint8List.fromList([for (var i = 0; i < line.length; i += 2) int.parse(line.substring(i, i + 2), radix: 16)]);
@@ -52,6 +52,17 @@ class DemoTransport implements Transport {
           _nodes.firstWhere((n) => n.id == id).values[p] = r.f32();
       }
     }
+    final about = Uint8List.fromList([for (var i = 0; i < _specs.length; i++) ..._about[i]!.expand((m) => m)]);
+    final hello = Reader(_hello);
+    _hello =
+        (Writer(Op.isHello)
+              ..u7(hello.u7())
+              ..str(hello.str())
+              ..u7(hello.u7())
+              ..u7(hello.u7())
+              ..u7(hello.u7())
+              ..u32(checksum(about)))
+            .done();
     _next = 100;
     _store[0] = [for (final n in _nodes) n.copy(n.id)];
     _names[0] = 'Growl';
@@ -78,6 +89,8 @@ class DemoTransport implements Transport {
   @override
   final ValueNotifier<bool> connected = ValueNotifier(true);
   final _out = StreamController<Uint8List>.broadcast();
+  @override
+  bool get real => false;
   @override
   Stream<Uint8List> get received => _out.stream;
 

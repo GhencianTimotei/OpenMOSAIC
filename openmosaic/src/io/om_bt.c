@@ -16,6 +16,7 @@
 #include "om_bt_stream.h"
 #include "om_io.h"
 #include "om_midi.h"
+#include "om_remote.h"
 
 #define PORT 5
 #define BAUD 3000000
@@ -41,6 +42,40 @@ static void send(const uint8_t *d, int n)
 {
     uint8_t f[24];
     n = om_bt_msg(f, d, n);
+    for (int i = 0; i < n; i++) hal_usart_putchar(s_uart, f[i]);
+}
+
+/* Answers to an app, as plain MIDI bytes. Measured with a Mac: 60 bytes every
+ * 10 ms arrive complete, every 6 ms a few get lost. What the chip holds back, it
+ * passes on only when more comes, especially after an app broke off; so while an
+ * app is there, the pauses are filled with "active sensing". Not more often: a
+ * filler every 10 ms stopped it altogether. */
+#define TX_N       60
+#define TX_MS      10
+#define FILL_MS    30
+static uint32_t s_tx_bytes, s_asks;
+static volatile uint32_t s_app;         /* when the app was last heard, 0 = never */
+static om_midi_handler_t s_sysex;
+static void sysex(const om_midi_msg_t *m, void *user)
+{
+    if (m->type == OM_MIDI_REMOTE) s_app = m->payload_len > 1 && m->payload[0] == 0x03 && m->payload[1] == 2 ? 0 : rt_tick_get() | 1;   /* 03 02: goodbye */
+    s_sysex(m, user);
+}
+static void send_midi(uint32_t now)
+{
+    static uint32_t last;
+    uint8_t p[TX_N / 3 * 4], d[TX_N], f[TX_N + 8];
+    int n = 0;
+    if (now - last < TX_MS) return;
+    unsigned got = om_remote_take(p, sizeof p, 1);
+    for (unsigned i = 0; i < got; i += 4) for (int k = 0; k < (p[i] == 4 ? 3 : p[i] - 4); k++) d[n++] = p[i + 1 + k];
+    if (!n) {
+        if (!s_app || now - s_app > 3000 || now - last < FILL_MS) return;
+        d[n++] = 0xFE;
+    }
+    last = now;
+    n = om_bt_pack(f, OM_BT_MIDI, d, n);
+    s_tx_bytes += (uint32_t)n;
     for (int i = 0; i < n; i++) hal_usart_putchar(s_uart, f[i]);
 }
 
@@ -97,7 +132,7 @@ static void frame(void)
         }
         s_msg_n = r->len < 8 ? r->len : 8;
         for (int i = 0; i < s_msg_n; i++) s_msg[i] = r->data[i];
-        if (r->data[0] == 0x14 && r->len > 1 && !r->data[1]) om_midi_reset(&s_midi);     /* phone gone */
+        if (r->data[0] == 0x14 && r->len > 1 && !r->data[1]) { om_midi_reset(&s_midi); om_remote_reset(1); }     /* phone gone */
         rt_kprintf("[openmosaic] bluetooth:");
         for (int i = 0; i < r->len && i < 16; i++) rt_kprintf(" %02x", r->data[i]);
         rt_kprintf("\n");
@@ -118,26 +153,45 @@ static void poll(void)
     }
 }
 
+/* As stock does: the chip starts together with the pedal, and stays off until it
+ * is surely up. Switched off and on right after its start, it accepted
+ * Bluetooth LE connections but never answered on them, until the next start. */
+#define START_MS 4000
+static void hold_off(void)
+{
+    uint32_t t0 = rt_tick_get(), last = 0;
+    send((const uint8_t[]){ 0x03, 0x02 }, 2);           /* stereo */
+    while (rt_tick_get() - t0 < START_MS) {
+        poll();
+        if (!last || rt_tick_get() - last >= 500) { last = rt_tick_get() | 1; send((const uint8_t[]){ 0x02, 0 }, 2); }
+        rt_thread_mdelay(10);
+    }
+}
+
 static void bt_thread(void *arg)
 {
     uint32_t asked = 0;
     (void)arg;
     if (port_open()) { rt_kprintf("[openmosaic] bluetooth: start failed\n"); return; }
+    hold_off();
     for (;;) {
         uint32_t now = rt_tick_get();
         poll();
         if (s_version < 0) {                    /* until it answers */
-            if (!asked || now - asked >= 1000) { asked = now | 1; send((const uint8_t[]){ 0x12 }, 1); }
+            /* If only the pedal restarted, the chip may still hold what an app did not take.
+             * It works that off only as more comes: ask quickly then. */
+            static uint32_t first;
+            if (!first) first = now | 1;
+            if (!asked || now - asked >= (now - first < 2500 ? 1000u : 20u)) { asked = now | 1; s_asks++; send((const uint8_t[]){ 0x12 }, 1); }
         } else {
             int on = om_bt_mode != OM_BT_OFF && !s_stop;
             if (s_on < 0) {
                 rt_kprintf("[openmosaic] bluetooth chip \"%s\" version %d\n", s_name, s_version);
-                send((const uint8_t[]){ 0x02, 0 }, 2);          /* same order as stock */
-                send((const uint8_t[]){ 0x03, 0x02 }, 2);       /* stereo */
+                send((const uint8_t[]){ 0x03, 0x02 }, 2);       /* again, in case it was not up yet */
                 s_on = 0;
-                rt_thread_mdelay(20);
             }
-            if (on != s_on) { send((const uint8_t[]){ 0x02, (uint8_t)on }, 2); s_on = on; om_bts_flush(); om_midi_reset(&s_midi); }
+            if (on != s_on) { send((const uint8_t[]){ 0x02, (uint8_t)on }, 2); s_on = on; om_bts_flush(); om_midi_reset(&s_midi); om_remote_reset(1); }
+            if (s_on > 0) send_midi(now);
         }
         rt_thread_mdelay(s_on > 0 ? 2 : 10);
     }
@@ -146,11 +200,12 @@ static void bt_thread(void *arg)
 static om_midi_channel_t s_channel;
 static void channel(uint8_t st, uint8_t d1, uint8_t d2) { s_midi_msgs++; if (s_channel) s_channel(st, d1, d2); }
 
-void om_bt_start(om_midi_handler_t sysex, om_midi_channel_t ch)
+void om_bt_start(om_midi_handler_t h, om_midi_channel_t ch)
 {
-    om_midi_init(&s_midi, sysex, 0);
+    s_sysex = h;
+    om_midi_init(&s_midi, sysex, &s_midi);
     s_midi.wireless = 1; s_midi.channel = channel; s_channel = ch;
-    rt_thread_t t = rt_thread_create("om_bt", bt_thread, RT_NULL, 2048, 6, 10);
+    rt_thread_t t = rt_thread_create("om_bt", bt_thread, RT_NULL, 3072, 6, 10);
     if (t) rt_thread_startup(t);
 }
 void om_bt_stop(void) { s_stop = 1; }
@@ -181,7 +236,7 @@ void om_bt_print(void)
     rt_kprintf("bluetooth %s, mode %d volume %d, chip \"%s\" version %d\n", N[om_bt_state()], om_bt_mode, om_bt_volume, s_name, s_version);
     rt_kprintf("frames audio %d mono %d midi %d messages %d other %d bad %d, last message", s_count[1], s_count[5], s_count[2], s_count[3], s_count[0] + s_count[4], s_rx ? s_rx->bad : 0);
     for (int i = 0; i < s_msg_n; i++) rt_kprintf(" %02x", s_msg[i]);
-    rt_kprintf("\nmidi messages %d, last bytes", s_midi_msgs);
+    rt_kprintf("\nasked %d, sent %d bytes, midi messages %d, last bytes", s_asks, s_tx_bytes, s_midi_msgs);
     for (int i = 0; i < s_last_midi_n; i++) rt_kprintf(" %02x", s_last_midi[i]);
     rt_kprintf("\nsound %d, buffer %d of %d, steering %d ppm, samples %d, dropped %d, gaps %d\n", s.playing, s.level, OM_BTS_TARGET, s.ppm, s.frames, s.dropped, s.gaps);
 }

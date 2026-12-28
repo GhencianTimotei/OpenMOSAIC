@@ -8,7 +8,7 @@
  * Ours; the stock firmware ignores it:
  *   F0 7D 'D' 'B' 'G' 01 / 00    F7    — USB serial port for debugging on / off
  *
- *   F0 7D 'O' 'M' <op> ...       F7    — remote control by an app, om_remote.h (USB only)
+ *   F0 7D 'O' 'M' <op> ...       F7    — remote control by an app, om_remote.h
  *
  * This module reassembles SysEx from 4-byte USB-MIDI event packets and
  * dispatches recognised messages via a callback table.
@@ -49,7 +49,7 @@ typedef struct {
     uint8_t  len;
     uint8_t  in_sysex;
     uint8_t  status, data[2], n_data;   /* channel message being collected */
-    uint8_t  wireless;                  /* 1 = ignore DFU, DBG and OM: anyone nearby could send them */
+    uint8_t  wireless;                  /* 1 = ignore DFU and DBG: too much power for someone nearby */
     om_midi_handler_t handler;
     om_midi_channel_t channel;          /* may be 0 */
     void    *user;

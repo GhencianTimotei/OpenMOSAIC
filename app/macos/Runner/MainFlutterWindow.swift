@@ -2,7 +2,11 @@ import Cocoa
 import FlutterMacOS
 import UniformTypeIdentifiers
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSWindowDelegate {
+  private var dfu: FlutterMethodChannel?
+  /// Firmware is being written: the app must not quit.
+  static var updating = false
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -20,6 +24,7 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     Midi.register(flutterViewController.engine.binaryMessenger)
+    Ble.register(flutterViewController.engine.binaryMessenger)
     FlutterMethodChannel(name: "mosaic/files", binaryMessenger: flutterViewController.engine.binaryMessenger).setMethodCallHandler { [weak self] call, result in
       guard let self = self, let a = call.arguments as? [String: Any], let t = UTType(filenameExtension: a["type"] as? String ?? "") else { return result(FlutterMethodNotImplemented) }
       switch call.method {
@@ -29,7 +34,47 @@ class MainFlutterWindow: NSWindow {
       }
     }
 
+    let c = FlutterMethodChannel(name: "mosaic/dfu", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    dfu = c
+    c.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "present": result(Dfu.present)
+      case "write":
+        guard let d = (call.arguments as? FlutterStandardTypedData)?.data, !MainFlutterWindow.updating else { return result(FlutterError(code: "busy", message: "An update is running already.", details: nil)) }
+        self?.write(d, result)
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
+    self.delegate = self
+
     super.awakeFromNib()
+  }
+
+  private func write(_ image: Data, _ result: @escaping FlutterResult) {
+    MainFlutterWindow.updating = true
+    let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Updating the pedal")
+    DispatchQueue.global(qos: .userInitiated).async {
+      var failed: FlutterError?
+      do {
+        let d = try Dfu()
+        defer { d.close() }
+        try d.write(image) { step, part in DispatchQueue.main.async { self.dfu?.invokeMethod("progress", arguments: [step, part]) } }
+        d.start()
+      } catch {
+        let text = (error as? DfuError)?.errorDescription ?? "The connection to the pedal broke off."
+        failed = FlutterError(code: "dfu", message: text, details: "\(error)")
+      }
+      DispatchQueue.main.async {
+        ProcessInfo.processInfo.endActivity(awake)
+        MainFlutterWindow.updating = false
+        result(failed)
+      }
+    }
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    if MainFlutterWindow.updating { NSSound.beep() }
+    return !MainFlutterWindow.updating
   }
 
   /// The player picks where to save: the name of the file, or nil.

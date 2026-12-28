@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,7 +25,7 @@ class App extends StatefulWidget {
 
 class _AppState extends State<App> {
   /// The real pedal stays connected during the demo.
-  late final Pedal _pedal = widget.pedal ?? Pedal(UsbTransport());
+  late final Pedal _pedal = widget.pedal ?? Pedal(DeviceTransport(), memory: Directory.systemTemp);
   Pedal? _demo;
 
   @override

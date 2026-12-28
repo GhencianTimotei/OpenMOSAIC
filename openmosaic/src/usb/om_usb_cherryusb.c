@@ -194,12 +194,12 @@ void om_remote_kick(void)
     rt_base_t l = rt_hw_interrupt_disable();
     if (s_midi_ready && !s_midi_busy && s_running) {
         /* 60, never a full packet: that would need an empty one after it */
-        uint32_t n = om_remote_take(s_midi_in, 60);
+        uint32_t n = om_remote_take(s_midi_in, 60, 0);
         if (n) s_midi_busy = usbd_ep_start_write(EP_MIDI_IN, s_midi_in, n) == 0;
     }
     rt_hw_interrupt_enable(l);
 }
-static void midi_reset(void) { s_midi_ready = s_midi_busy = 0; om_remote_reset(); }
+static void midi_reset(void) { s_midi_ready = s_midi_busy = 0; om_remote_reset(0); }
 static void midi_in_cb(uint8_t ep, uint32_t nbytes) { (void)ep; (void)nbytes; s_midi_busy = 0; om_remote_kick(); }
 
 /* ---- serial port for debugging (CDC) -------------------------------------- */

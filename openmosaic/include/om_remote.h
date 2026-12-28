@@ -1,5 +1,6 @@
 /*
- * Remote control for a computer or phone app, over USB-MIDI SysEx. The pedal
+ * Remote control for a computer or phone app, by MIDI SysEx over USB or
+ * Bluetooth. One app at a time; the one on USB wins. The pedal
  * describes its modules and settings, so an app needs no knowledge of them and
  * a newly ported module simply appears there.
  *
@@ -10,11 +11,13 @@
  *
  * To the pedal                         Answer
  *   01                      hello        41 protocol(u7) name(str) modules(u7) nodes max(u7) presets(u7)
+ *                                           check(5 x 7 bit): FNV-1a of all messages 42 and 43, module by
+ *                                           module; who has them already need not ask
  *   02 module(u7)           describe     42 module id(str) name(str) category(str) params(u7)
  *                                        then for each param:
  *                                        43 module param type(u7) min max default(f32) name(str) unit(str)
  *                                           labels(u7) label(str)...
- *   03 fresh(u7)            watch        see below; repeat every second with 0
+ *   03 fresh(u7)            watch        see below; repeat every second with 0. 1 = send everything again, 2 = stop
  *   10 node(u14) param(u7) value(f32)    set
  *   11 node(u14) on(u7)                  on / off
  *   12 module(u7) place(u7)              add; 127 = at the end   47
@@ -43,7 +46,7 @@
  *        check: FNV-1a of the bytes, sent like an f32
  *
  * While watched the pedal sends everything once and then what changes, whoever
- * changed it. It stops 3 s after the last "watch".
+ * changed it. It stops 3 s after the last "watch", over Bluetooth 1.6 s.
  *   44 count(u7) { node(u14) module(u7) flags(u7) time in us(u14) }...
  *        flags: 1 = on, 2 + 4 = footswitch, 8 = switched off, too slow
  *   46 node(u14) param(u7) value(f32) text(str)
@@ -68,10 +71,10 @@
 enum { OM_R_VOLUME, OM_R_INPUT, OM_R_USB, OM_R_FOOT, OM_R_BT, OM_R_BTVOL, OM_R_TEMPO /* x 10 */, OM_R_BYPASS, OM_R_TUNER,
        OM_R_SET_N, OM_R_BATTERY = OM_R_SET_N /* 127 = unknown */, OM_R_POWER, OM_R_BTSTATE, OM_R_N };
 
-void om_remote_post(const uint8_t *op, unsigned n);     /* a message without its frame; also from interrupts */
+void om_remote_post(const uint8_t *op, unsigned n, int wireless);   /* a message without its frame; also from interrupts */
 void om_remote_tick(uint32_t now_ms);                   /* control thread, often */
 void om_remote_status(const om_sys_t *s, uint32_t now_ms);      /* control thread, about every 40 ms */
-void om_remote_reset(void);                             /* USB went away; any context */
-unsigned om_remote_take(uint8_t *packets, unsigned max);        /* USB-MIDI packets waiting; any context */
+void om_remote_reset(int wireless);                     /* this link went away; any context */
+unsigned om_remote_take(uint8_t *packets, unsigned max, int wireless);  /* USB-MIDI packets waiting for this link; any context */
 void om_remote_kick(void);                              /* provided by the USB side: packets are waiting */
 #endif

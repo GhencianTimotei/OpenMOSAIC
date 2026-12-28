@@ -5,6 +5,7 @@ import '../backup.dart';
 import '../pedal.dart';
 import '../protocol.dart';
 import 'look.dart';
+import 'update.dart';
 
 Future<bool> _ask(BuildContext context, String title, String text, String yes) async =>
     await showDialog<bool>(
@@ -37,6 +38,31 @@ Future<bool> askErase(BuildContext context, Pedal p, int i) =>
 
 Future<bool> askEraseFile(BuildContext context, String name, String what, String without) =>
     _ask(context, 'Delete $name?', 'The $what is deleted on the pedal. Presets that use it play without $without then. This can\'t be undone.', 'Delete');
+
+Future<void> tell(BuildContext context, String title, String text) => showDialog<void>(
+  context: context,
+  builder: (context) => AlertDialog(
+    title: Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+    content: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 380),
+      child: Text(text, style: const TextStyle(fontSize: 15, height: 1.45)),
+    ),
+    actions: [Btn(label: 'OK', active: true, onTap: () => Navigator.pop(context))],
+  ),
+);
+
+/// [known]: OpenMOSAIC runs on the pedal. [original]: it answers like the original firmware.
+Future<bool> askUpdate(BuildContext context, String day, {required bool known, required bool original}) => _ask(
+  context,
+  'Update the pedal?',
+  'This writes the OpenMOSAIC firmware of $day to the pedal. It takes about a minute, and the sound stops meanwhile. Quit ToneCommand first, and leave the cable in.\n\n'
+      '${original
+          ? 'If the pedal has the original firmware, this replaces it, at your own risk. ToneCommand can put it back.'
+          : known
+          ? 'Your presets, impulse responses and captures stay. To be safe, make a backup of the presets first.'
+          : 'Presets, impulse responses and captures of OpenMOSAIC stay.'}',
+  'Update',
+);
 
 Future<bool> askRestore(BuildContext context, Pedal p, Backup b) {
   String list(Iterable<int> places, String Function(int) name) => [for (final i in places) '${presetId(i)} ${name(i)}'].join(', ');
@@ -324,7 +350,29 @@ void showSettings(BuildContext context, Pedal p) => showDialog<void>(
                 row('Footswitches', choice(Sys.foot, const ['Modules', 'Presets'])),
                 row('Tempo', slide(Sys.tempo, 30, 300, '${p.tempo.toStringAsFixed(p.sys(Sys.tempo) % 10 == 0 ? 0 : 1)} BPM', 10)),
                 const SizedBox(height: 10),
+                if (p.transport.isWireless)
+                  row(
+                    'Connected over Bluetooth',
+                    Btn(
+                      onPanel: true,
+                      icon: Icons.bluetooth_disabled_rounded,
+                      label: 'Disconnect',
+                      onTap: p.progress == null ? p.transport.stopWireless : null,
+                    ),
+                  ),
                 BackupRow(p),
+                if (p.transport.real) ...[
+                  const SizedBox(height: 10),
+                  row(
+                    'Firmware',
+                    Btn(
+                      onPanel: true,
+                      icon: Icons.system_update_alt_rounded,
+                      label: 'Update from file',
+                      onTap: p.progress == null ? () => updateFirmware(context, p) : null,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 Align(
                   alignment: Alignment.centerRight,

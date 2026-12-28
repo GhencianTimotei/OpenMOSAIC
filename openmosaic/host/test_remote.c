@@ -24,12 +24,14 @@ static uint8_t m_pre[2000]; static unsigned m_size, m_got;
 static unsigned g14(const uint8_t *p) { return p[0] | (unsigned)p[1] << 7; }
 static float gf(const uint8_t *p) { uint32_t v = 0; float f; for (int i = 0; i < 5; i++) v |= (uint32_t)p[i] << (7 * i); memcpy(&f, &v, 4); return f; }
 static unsigned gs(const uint8_t *p, char *t, unsigned max) { unsigned n = p[0]; CHECK(n < max, "string %u", n); if (n < max) { memcpy(t, p + 1, n); t[n] = 0; } return n + 1; }
+static uint32_t m_check, m_about = 2166136261u;
 static void message(const uint8_t *b, unsigned n)
 {
     char t[80]; unsigned p = 5;
+    if (b[4] == 0x42 || b[4] == 0x43) for (unsigned i = 0; i < n; i++) m_about = (m_about ^ b[i]) * 16777619u;
     CHECK(n > 5 && b[0] == 0xF0 && b[1] == 0x7D && b[2] == 'O' && b[3] == 'M' && b[n - 1] == 0xF7, "frame"); for (unsigned i = 1; i + 1 < n; i++) CHECK(b[i] < 128, "8 bit");
     switch (b[4]) {
-    case 0x41: m_hello++; p += 1 + gs(b + 6, t, 80); CHECK(b[p] == om_module_count() && b[p + 1] == 16 && b[p + 2] == 24, "hello"); p += 3; break;
+    case 0x41: m_hello++; p += 1 + gs(b + 6, t, 80); CHECK(b[p] == om_module_count() && b[p + 1] == 16 && b[p + 2] == 24, "hello"); p += 3; m_check = 0; for (int i = 0; i < 5; i++) m_check |= (uint32_t)b[p++] << (7 * i); break;
     case 0x42: { const om_module_t *m = om_module_at(b[5]); p = 6; p += gs(b + p, t, 80); CHECK(!strcmp(t, m->id), "id"); p += gs(b + p, t, 80); CHECK(!strcmp(t, m->name), "name"); p += gs(b + p, t, 80); CHECK(b[p] == m->n_params, "n"); m_params[b[5]] = b[p++]; m_seen[b[5]] = 0; break; }
     case 0x43: { const om_param_t *q = &om_module_at(b[5])->params[b[6]]; CHECK(b[6] == m_seen[b[5]], "order"); m_seen[b[5]]++; CHECK(b[7] == q->type && gf(b + 8) == q->min && gf(b + 13) == q->max && gf(b + 18) == q->def, "param"); p = 23; p += gs(b + p, t, 80); CHECK(!strcmp(t, q->name), "%s", t); p += gs(b + p, t, 80); int k = b[p++]; CHECK(k == (q->type == OM_P_ENUM && q->labels ? (int)(q->max - q->min) + 1 : 0), "labels %d", k); for (int i = 0; i < k; i++) { p += gs(b + p, t, 80); CHECK(!strcmp(t, q->labels[i]), "%s", t); } break; }
     case 0x44: { static __typeof__(m_node[0]) o[16]; memcpy(o, m_node, sizeof o); int on = m_n; m_n = b[5]; m_chains++; p = 6; for (int i = 0; i < m_n; i++, p += 6) { memset(&m_node[i], 0, sizeof m_node[i]); for (int j = 0; j < on; j++) if (o[j].id == g14(b + p)) m_node[i] = o[j]; m_node[i].id = g14(b + p); m_node[i].mod = b[p + 2]; m_node[i].flags = b[p + 3]; } break; }
@@ -47,16 +49,17 @@ static void message(const uint8_t *b, unsigned n)
     CHECK(p + 1 == n, "%02x: length %u, read %u", b[4], n, p + 1);
 }
 static uint8_t rx[4096]; static unsigned rx_n;
+static int link;                            /* 1 = the app is on Bluetooth */
 static void pull(int packets)
 {
     uint8_t b[60]; unsigned k;
-    while (packets-- > 0 && (k = om_remote_take(b, sizeof b))) for (unsigned i = 0; i < k; i += 4) {
+    while (packets-- > 0 && (k = om_remote_take(b, sizeof b, link))) for (unsigned i = 0; i < k; i += 4) {
         int c = b[i] == 4 || b[i] == 7 ? 3 : b[i] == 6 ? 2 : b[i] == 5 ? 1 : 0; CHECK(c, "packet type %02x", b[i]);
         for (int j = 1; j <= c; j++) { rx[rx_n++] = b[i + j]; if (b[i + j] == 0xF7) { message(rx, rx_n); rx_n = 0; } }
     }
 }
 static om_midi_t in; static uint32_t now = 1000; static om_sys_t sys = { .bat = 72, .in_l = 0.1f, .out = 1 };
-static void h(const om_midi_msg_t *m, void *u) { (void)u; if (m->type == OM_MIDI_REMOTE) om_remote_post(m->payload, m->payload_len); }
+static void h(const om_midi_msg_t *m, void *u) { (void)u; if (m->type == OM_MIDI_REMOTE) om_remote_post(m->payload, m->payload_len, link); }
 static void tx(const uint8_t *d, unsigned n) { uint8_t f[80] = { 0xF0, 0x7D, 'O', 'M' }; memcpy(f + 4, d, n); f[4 + n] = 0xF7; om_midi_feed_raw(&in, f, n + 5); }
 #define TX(...) do { const uint8_t d_[] = { __VA_ARGS__ }; tx(d_, sizeof d_); } while (0)
 static void run(int ms, int packets) { static int k; for (; ms > 0; ms -= 5) { now += 5; om_app_tick(now); om_remote_tick(now); if (++k % 8 == 0) om_remote_status(&sys, now); pull(packets); } }
@@ -86,7 +89,7 @@ int main(void)
     om_ir_mount(); om_nam_mount(); om_engine_init(48000); om_state_restore(0); om_midi_init(&in, h, 0);
     run(1000, 9); CHECK(!m_status && !m_chains, "speaks unasked");
     TX(1); for (unsigned i = 0; i < om_module_count(); i++) TX(2, (uint8_t)i);
-    run(1000, 9); CHECK(m_hello == 1, "hello"); for (unsigned i = 0; i < om_module_count(); i++) CHECK(m_params[i] == m_seen[i] && m_params[i] == (int)om_module_at(i)->n_params, "module %u", i);
+    run(1000, 9); CHECK(m_hello == 1, "hello"); CHECK(m_check == m_about, "check of the descriptions"); for (unsigned i = 0; i < om_module_count(); i++) CHECK(m_params[i] == m_seen[i] && m_params[i] == (int)om_module_at(i)->n_params, "module %u", i);
     TX(3, 1); run(500, 9); same(); CHECK(m_status > 5, "meters");
     set(2, 0, 1e9f); run(100, 9); CHECK(m_node[2].v[0] == om_engine_node(2)->mod->params[0].max, "limited"); CHECK(m_text[0], "text"); set(2, 0, NAN); run(100, 9); same();
     TX(0x11, ID(0), 1); TX(0x15, ID(1), 2); TX(0x12, 0, 127); run(100, 9); CHECK(m_op == 0x12 && !m_res, "add"); same(); int n = om_engine_count();
@@ -128,12 +131,18 @@ int main(void)
         TX(0x22, 5); TX(0x22, 21); TX(0x22, 23); TX(3, 0); run(500, 9); same();
     }
     while (om_engine_count() < 16) { TX(0x12, 0, 127); run(50, 9); } TX(0x12, 0, 127); run(100, 9); CHECK(m_res == 65, "full %d", m_res); same();
-    /* wireless: nothing */
-    in.wireless = 1; TX(0x13, ID(0)); in.wireless = 0; run(100, 9); CHECK(om_engine_count() == 16, "wireless");
+    /* over Bluetooth: USB wins while an app listens there; then the other app gets everything, and USB can take over again */
+    in.wireless = 1; TX(3, 0); run(50, 9); link = 1; TX(0x13, ID(0)); run(100, 9); CHECK(om_engine_count() == 16, "USB must win");
+    link = 0; run(4000, 9); link = 1; memset(m_node, 0, sizeof m_node); m_n = 0; m_hello = 0; TX(1); TX(3, 1); run(1000, 9); CHECK(m_hello == 1, "hello over Bluetooth"); same();
+    TX(0x13, ID(15)); run(100, 9); CHECK(om_engine_count() == 15 && m_res == 0, "remove over Bluetooth"); same(); TX(0x12, 0, 127); TX(3, 0); run(100, 9); same();
+    { uint8_t b[60]; CHECK(!om_remote_take(b, 60, 0), "USB must not get the answers"); }
+    { int t = m_status, c; for (int i = 0; i < 60; i++) { TX(3, 0); run(40, 0); } c = m_status; run(5, 200); CHECK(c == t && m_status - t < 25, "too many levels waiting: %d", m_status - t); }
+    m_status = 0; TX(3, 2); run(200, 9); m_status = 0; run(1000, 9); CHECK(m_status == 0, "goodbye: %d levels after it", m_status); TX(3, 1); run(1000, 9); same(); CHECK(m_status > 5, "back after goodbye");
+    link = 0; in.wireless = 0; rx_n = 0; TX(3, 1); run(1000, 9); same(); CHECK(om_engine_count() == 16, "back on USB");
     /* stops by itself, and catches up on return */
     run(4000, 9); int st = m_status; run(1000, 9); CHECK(m_status == st, "still talking"); om_engine_remove(3); om_engine_set(0, 0, om_engine_node(0)->mod->params[0].min); TX(3, 0); run(500, 9); same();
     /* the computer stops reading, then the cable goes */
-    for (int i = 0; i < 40; i++) { TX(3, 0); TX(3, 1); run(100, 0); } om_remote_reset(); rx_n = 0; TX(3, 1); run(1000, 9); same();
+    for (int i = 0; i < 40; i++) { TX(3, 0); TX(3, 1); run(100, 0); } om_remote_reset(0); rx_n = 0; TX(3, 1); run(1000, 9); same();
     srand(5);
     for (int i = 0; i < 30000; i++) {
         uint8_t d[24]; unsigned k = 1 + (unsigned)rand() % 23; for (unsigned j = 0; j < k; j++) d[j] = rand() & 127;

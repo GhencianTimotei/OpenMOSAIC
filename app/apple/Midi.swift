@@ -43,7 +43,11 @@ final class Midi: NSObject, FlutterStreamHandler {
     MIDIOutputPortCreate(client, "out" as CFString, &output)
   }
 
+  /// To test Bluetooth with the cable in: open OpenMOSAIC.app --args -noCable YES
+  private let noCable = UserDefaults.standard.bool(forKey: "noCable")
+
   private func isPedal(_ e: MIDIEndpointRef) -> Bool {
+    if noCable { return false }
     var offline: Int32 = 0, s: Unmanaged<CFString>?
     MIDIObjectGetIntegerProperty(e, kMIDIPropertyOffline, &offline)
     guard offline == 0, MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &s) == noErr,

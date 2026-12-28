@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../firmware.dart';
 import '../pedal.dart';
+import '../transport.dart';
 import '../protocol.dart';
 import 'board.dart';
 import 'dialogs.dart';
@@ -13,6 +16,7 @@ import 'editor.dart';
 import 'hardware.dart';
 import 'look.dart';
 import 'presets.dart';
+import 'update.dart';
 
 class Home extends StatefulWidget {
   const Home(this.pedal, {super.key, this.onDemo, this.onLeaveDemo});
@@ -154,7 +158,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: p,
     builder: (context, _) {
-      if (p.link != Link.ready) return Scaffold(body: _NoPedal(p.link, onDemo: widget.onDemo));
+      if (p.link != Link.ready) return Scaffold(body: _NoPedal(p, onDemo: widget.onDemo));
       final n = p.node(_selected) ?? p.nodes.firstOrNull;
       return CallbackShortcuts(
         bindings: {
@@ -382,17 +386,101 @@ class _Empty extends StatelessWidget {
 }
 
 /// Shown until the pedal answers.
-class _NoPedal extends StatelessWidget {
-  const _NoPedal(this.link, {this.onDemo});
-  final Link link;
+class _NoPedal extends StatefulWidget {
+  const _NoPedal(this.p, {this.onDemo});
+  final Pedal p;
   final VoidCallback? onDemo;
   @override
+  State<_NoPedal> createState() => _NoPedalState();
+}
+
+class _NoPedalState extends State<_NoPedal> {
+  static final _mac = defaultTargetPlatform == TargetPlatform.macOS;
+  Timer? _look;
+  bool _updateMode = false;
+  late final _wireless = widget.p.transport.wireless;
+
+  /// Bluetooth has failed, or searched for too long: say what helps.
+  bool _stuck = false;
+  Timer? _patience;
+  void _changed() => setState(_judge);
+  void _judge() {
+    switch (_wireless?.value) {
+      case Wireless.failed:
+        _stuck = true;
+      case Wireless.searching:
+        _patience ??= Timer(const Duration(seconds: 12), () {
+          if (_wireless?.value == Wireless.searching) setState(() => _stuck = true);
+        });
+        return;
+      case Wireless.connecting:
+        break; // stays stuck if it was: the app tries again and again
+      default:
+        _stuck = false;
+    }
+    _patience?.cancel();
+    _patience = null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _wireless?.addListener(_changed);
+    _judge();
+    if (widget.p.transport.real) {
+      _look = Timer.periodic(const Duration(seconds: 1), (_) async {
+        final w = widget.p.link != Link.ready && await Flasher.waiting();
+        if (mounted && w != _updateMode) setState(() => _updateMode = w);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _look?.cancel();
+    _patience?.cancel();
+    _wireless?.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final link = widget.p.link, onDemo = widget.onDemo, real = widget.p.transport.real;
+    final air = _wireless?.value ?? Wireless.unsupported, byAir = widget.p.transport.isWireless;
+    const allow = 'Bluetooth must be on under System on the pedal.';
     final (title, text) = switch (link) {
+      _ when _updateMode => (
+        'Your MOSAIC is in update mode',
+        'It waits for firmware, because you chose so or because it could not start. Choose a firmware file to bring it back. To leave without one, switch it off and on.',
+      ),
+      Link.none when air == Wireless.off => ('Bluetooth is off', 'Switch it on for this ${_mac ? 'Mac' : 'device'}, or connect the pedal with a USB cable.'),
+      Link.none when air == Wireless.denied => (
+        'Bluetooth is not allowed',
+        '${_mac ? 'Allow it for OpenMOSAIC under System Settings > Privacy & Security > Bluetooth' : 'Allow it for OpenMOSAIC in the Settings app'}, or connect the pedal with a USB cable.',
+      ),
+      Link.none when air == Wireless.asking => (
+        'May the app use Bluetooth?',
+        'Your ${_mac ? 'Mac' : 'device'} asks you once. Allow it to connect without a cable.',
+      ),
+      Link.none when _stuck => (
+        'The pedal doesn\'t connect',
+        'Is it on, with Bluetooth on under System? If a phone uses the pedal\'s MIDI, disconnect it there. '
+            'If that is not it, unplug the USB cable and switch the pedal off and on: only that restarts its Bluetooth.',
+      ),
+      Link.none when air == Wireless.searching => (
+        'Looking for your MOSAIC',
+        '$allow If a phone uses the pedal\'s MIDI, disconnect it there. A USB cable works too.',
+      ),
+      Link.none when air == Wireless.connecting => ('Connecting over Bluetooth', 'If you are asked to pair with "Mosaic Midi", accept it.'),
+      Link.none when real => ('Connect your MOSAIC', 'Switch it on. Plug in a USB cable, or connect over Bluetooth.'),
       Link.none => ('Plug in your MOSAIC', 'Connect it with a USB cable and switch it on. The app finds it by itself.'),
+      Link.unsupported when byAir => (
+        'The pedal doesn\'t answer over Bluetooth',
+        'It needs OpenMOSAIC from 27 December 2026 or newer. Connect the USB cable to update it. If another app uses the pedal over USB, quit that one.',
+      ),
       Link.unsupported => (
         'This firmware can\'t talk to the app',
-        'The pedal is connected but doesn\'t answer. It needs OpenMOSAIC with app support; the original firmware works with ToneCommand only.',
+        'The pedal is connected but doesn\'t answer. It needs OpenMOSAIC with app support, which you can install here; the original firmware works with ToneCommand only.',
       ),
       _ => ('Connecting', 'Reading modules and settings from the pedal.'),
     };
@@ -400,7 +488,7 @@ class _NoPedal extends StatelessWidget {
       children: [
         Expanded(
           child: SizedBox.expand(
-            child: CustomPaint(painter: Drawing((c, s) => _scene(c, s, link), key: link)),
+            child: CustomPaint(painter: Drawing((c, s) => _scene(c, s, _updateMode ? Link.asking : link), key: (link, _updateMode))),
           ),
         ),
         Container(
@@ -421,7 +509,24 @@ class _NoPedal extends StatelessWidget {
               ),
               if (onDemo != null && (link == Link.none || link == Link.unsupported)) ...[
                 const SizedBox(height: 22),
-                Btn(label: 'Try it without the pedal', onTap: onDemo),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (real && (_updateMode || (link == Link.unsupported && !byAir)))
+                      Btn(label: 'Install firmware', icon: Icons.system_update_alt_rounded, active: true, onTap: () => updateFirmware(context, widget.p)),
+                    if (!_updateMode && link == Link.none && (air == Wireless.idle))
+                      Btn(label: 'Connect over Bluetooth', icon: Icons.bluetooth_rounded, active: true, onTap: widget.p.transport.startWireless),
+                    if (!_updateMode && link == Link.none && _stuck) ...[
+                      Btn(label: 'Connect', icon: Icons.bluetooth_rounded, active: true, onTap: widget.p.transport.retryWireless),
+                      Btn(label: 'Bluetooth settings', onTap: widget.p.transport.wirelessSettings),
+                    ],
+                    if (!_updateMode && (byAir || (link == Link.none && air != Wireless.idle && air != Wireless.unsupported)))
+                      Btn(label: 'Stop Bluetooth', onTap: widget.p.transport.stopWireless),
+                    Btn(label: 'Try it without the pedal', onTap: onDemo),
+                  ],
+                ),
               ],
             ],
           ),

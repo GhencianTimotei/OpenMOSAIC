@@ -26,7 +26,7 @@ static void dispatch(om_midi_t *s)
     memset(&m, 0, sizeof(m));
 
     /* DFU namespace: F0 7D 'D' 'F' 'U' <op> */
-    if (s->wireless && (b[2] == 'D' || b[2] == 'O')) return;
+    if (s->wireless && b[2] == 'D') return;
     if (n >= 6 && b[2] == 'D' && b[3] == 'F' && b[4] == 'U') {
         if (b[5] == 0x01) { m.type = OM_MIDI_ENTER_DFU; s->handler(&m, s->user); return; }
     }

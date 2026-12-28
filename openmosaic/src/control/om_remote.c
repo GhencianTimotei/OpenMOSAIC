@@ -15,12 +15,18 @@
 #define IN_LEN 60
 static struct { uint8_t n, d[IN_LEN]; } s_inq[IN_N];
 static volatile uint32_t s_iw, s_ir;
-static volatile uint8_t s_lost;             /* USB went away */
+static volatile uint8_t s_lost;             /* the link went away */
+static volatile uint8_t s_via, s_watch;     /* the app is on: 0 USB, 1 Bluetooth; it is listening */
+static void drop(void);
 
-void om_remote_post(const uint8_t *d, unsigned n)
+void om_remote_post(const uint8_t *d, unsigned n, int wireless)
 {
     if (!n || n > IN_LEN) return;
     unsigned long l = om_port_lock();
+    if (wireless != s_via) {
+        if (wireless && s_watch) { om_port_unlock(l); return; }     /* USB wins */
+        drop(); s_via = (uint8_t)wireless;
+    }
     if (d[0] == 0x10 && s_iw != s_ir) {     /* a turning knob: only its latest position matters */
         uint32_t k = (s_iw - 1) % IN_N;
         if (s_inq[k].n == n && !memcmp(s_inq[k].d, d, 4)) s_iw--;
@@ -37,11 +43,12 @@ static volatile uint32_t s_ow, s_or;
 static unsigned s_n;
 
 static int room(void) { return OUT - (s_ow - s_or) >= (MSG + 2) / 3 * 4; }
-unsigned om_remote_take(uint8_t *b, unsigned max)
+static void drop(void) { s_lost = 1; s_or = s_ow; s_ir = s_iw; }
+unsigned om_remote_take(uint8_t *b, unsigned max, int wireless)
 {
     unsigned n = 0;
     unsigned long l = om_port_lock();
-    while (n + 4 <= max && s_or != s_ow) { memcpy(b + n, s_out + s_or % OUT, 4); s_or += 4; n += 4; }
+    while (wireless == s_via && n + 4 <= max && s_or != s_ow) { memcpy(b + n, s_out + s_or % OUT, 4); s_or += 4; n += 4; }
     om_port_unlock(l);
     return n;
 }
@@ -73,7 +80,7 @@ static void end(void)
 }
 
 /* ---- what the app already knows ------------------------------------------- */
-static uint8_t s_watch, s_stale;            /* stale: send everything again */
+static uint8_t s_stale;            /* stale: send everything again */
 static uint32_t s_watch_ms, s_load_ms;
 static struct { uint16_t id; uint8_t mod, flags, n; float v[OM_PARAMS_MAX]; uint8_t sent[OM_PARAMS_MAX]; } s_known[OM_NODES_MAX];
 static int s_known_n = -1;
@@ -90,10 +97,10 @@ static int find(unsigned id)
 static unsigned mod_index(const om_module_t *m) { unsigned i = 0; while (i < om_module_count() && om_module_at(i) != m) i++; return i; }
 static unsigned flags_of(const om_node_t *n) { return (n->enabled ? 1u : 0u) | (unsigned)n->foot << 1 | (n->overload ? 8u : 0u); }
 
-void om_remote_reset(void)
+void om_remote_reset(int wireless)
 {
     unsigned long l = om_port_lock();
-    s_lost = 1; s_or = s_ow; s_ir = s_iw;
+    if (wireless == s_via) drop();
     om_port_unlock(l);
 }
 
@@ -201,22 +208,36 @@ static void sync_system(void)
 
 /* ---- commands -------------------------------------------------------------- */
 static void answer(unsigned op, int r) { begin(0x47); u7(op); u7(r < 0 ? (unsigned)(64 - r) : (unsigned)(r > 63 ? 63 : r)); end(); }
+/* The message about a module (p < 0) or one of its settings, up to end(). */
+static void describe_one(unsigned mi, int pi)
+{
+    const om_module_t *m = om_module_at(mi);
+    if (pi < 0) { begin(0x42); u7(mi); str(m->id); str(m->name); str(m->category); u7(m->n_params); return; }
+    const om_param_t *p = &m->params[pi];
+    int n = p->type == OM_P_ENUM && p->labels ? (int)(p->max - p->min + 1.5f) : 0;
+    begin(0x43); u7(mi); u7((unsigned)pi); u7(p->type); f32(p->min); f32(p->max); f32(p->def); str(p->name); str(p->unit);
+    if (n > 100) n = 100;
+    u7((unsigned)n); for (int i = 0; i < n; i++) str(p->labels[i]);
+}
 static void describe(void)
 {
-    const om_module_t *m = om_module_at((unsigned)s_desc);
     while (room()) {
-        if (s_desc_p < 0) {
-            begin(0x42); u7((unsigned)s_desc); str(m->id); str(m->name); str(m->category); u7(m->n_params); end();
-        } else {
-            const om_param_t *p = &m->params[s_desc_p];
-            int n = p->type == OM_P_ENUM && p->labels ? (int)(p->max - p->min + 1.5f) : 0;
-            begin(0x43); u7((unsigned)s_desc); u7((unsigned)s_desc_p); u7(p->type); f32(p->min); f32(p->max); f32(p->def); str(p->name); str(p->unit);
-            if (n > 100) n = 100;
-            u7((unsigned)n); for (int i = 0; i < n; i++) str(p->labels[i]);
-            end();
-        }
-        if (++s_desc_p >= (int)m->n_params) { s_desc = -1; return; }
+        describe_one((unsigned)s_desc, s_desc_p); end();
+        if (++s_desc_p >= (int)om_module_at((unsigned)s_desc)->n_params) { s_desc = -1; return; }
     }
+}
+/* FNV-1a of all these messages: an app that has them already need not ask. */
+static uint32_t about(void)
+{
+    static uint32_t h;
+    if (h) return h;
+    h = 2166136261u;
+    for (unsigned i = 0; i < om_module_count(); i++) for (int k = -1; k < (int)om_module_at(i)->n_params; k++) {
+        describe_one(i, k);
+        for (unsigned b = 0; b < s_n; b++) MIX(s_msg[b]);
+        MIX(0xF7);
+    }
+    return h;
 }
 static void setting(unsigned key, unsigned v)
 {
@@ -283,11 +304,16 @@ static void command(const uint8_t *d, unsigned n, uint32_t now)
     int pos = n > 2 ? find(id) : -1, edit = 1;
     const om_node_t *nd = om_engine_node(pos);
     switch (op) {
-    case 0x01:
-        begin(0x41); u7(OM_REMOTE_PROTOCOL); str("OpenMOSAIC"); u7(om_module_count()); u7(OM_NODES_MAX); u7(OM_PRESETS); end();
+    case 0x01: {
+        uint32_t h = about();
+        begin(0x41); u7(OM_REMOTE_PROTOCOL); str("OpenMOSAIC"); u7(om_module_count()); u7(OM_NODES_MAX); u7(OM_PRESETS);
+        for (int i = 0; i < 5; i++, h >>= 7) u7(h);
+        end();
         return;
+    }
     case 0x02: if (n == 2 && om_module_at(a)) { s_desc = (int)a; s_desc_p = -1; } return;
-    case 0x03: s_stale |= !s_watch || a; s_watch = 1; s_watch_ms = now; return;
+    case 0x03: if (a == 2) { s_watch = 0; s_desc = -1; unsigned long l = om_port_lock(); s_or = s_ow; om_port_unlock(l); return; }    /* goodbye */
+               s_stale |= !s_watch || a; s_watch = 1; s_watch_ms = now; return;
     case 0x10:
         if (n == 9 && nd && d[3] < nd->mod->n_params) {
             om_engine_set(pos, d[3], f32_of(d + 4));
@@ -348,7 +374,7 @@ static void command(const uint8_t *d, unsigned n, uint32_t now)
 void om_remote_tick(uint32_t now)
 {
     if (s_lost) { s_lost = 0; s_watch = 0; s_desc = -1; }
-    if (s_watch && now - s_watch_ms > 3000) s_watch = 0;
+    if (s_watch && now - s_watch_ms > (s_via ? 1600u : 3000u)) s_watch = 0;    /* the Bluetooth chip keeps what nobody takes */
     if (s_nam_busy && room()) {
         int r = om_nam_work(10);
         if (r <= 0) { s_nam_busy = 0; answer(0x36, r); om_app_changed(now); }
@@ -376,7 +402,7 @@ void om_remote_status(const om_sys_t *s, uint32_t now)
     sync_irs();
     sync_nams();
     sync_system();
-    if (!room()) return;
+    if (!room() || (s_via && s_ow - s_or > 512)) return;    /* Bluetooth is slow: no levels while it is behind */
     begin(0x5E); u7((unsigned)om_engine_count());
     for (int i = 0; i < om_engine_count(); i++) {
         const om_node_t *n = om_engine_node(i);

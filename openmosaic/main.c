@@ -29,9 +29,8 @@
 #endif
 
 /* Nanocore control messages (incl. enter-DFU) from USB-MIDI. */
-static void midi_cb(const om_midi_msg_t *m, void *user)
+static void midi_cb(const om_midi_msg_t *m, void *user)     /* user: not 0 = over Bluetooth */
 {
-    (void)user;
     switch (m->type) {
     case OM_MIDI_ENTER_DFU:
         rt_kprintf("[openmosaic] enter-DFU requested\n");
@@ -43,7 +42,7 @@ static void midi_cb(const om_midi_msg_t *m, void *user)
         om_ui_midi_event(m->payload[0] ? "USB debug on" : "USB debug off");
         break;
     case OM_MIDI_REMOTE:
-        om_remote_post(m->payload, m->payload_len);
+        om_remote_post(m->payload, m->payload_len, user != 0);
         break;
     case OM_MIDI_HEARTBEAT:
         om_ui_midi_event("app online");

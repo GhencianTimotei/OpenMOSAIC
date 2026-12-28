@@ -13,5 +13,6 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let r = engineBridge.pluginRegistry.registrar(forPlugin: "Midi") { Midi.register(r.messenger()) }
+    if let r = engineBridge.pluginRegistry.registrar(forPlugin: "Ble") { Ble.register(r.messenger()) }
   }
 }

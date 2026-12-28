@@ -16,11 +16,11 @@ static inline uint16_t om_bt_crc(uint16_t c, uint8_t b)
     return c;
 }
 
-/* Short message (type 3). out needs n + 8 bytes; returns the frame size. */
-static inline int om_bt_msg(uint8_t *out, const uint8_t *data, int n)
+/* MIDI or a short message. out needs n + 8 bytes; returns the frame size. */
+static inline int om_bt_pack(uint8_t *out, uint8_t type, const uint8_t *data, int n)
 {
     uint16_t c = 0xFFFF;
-    out[0] = 0xA5; out[1] = OM_BT_MSG;
+    out[0] = 0xA5; out[1] = type;
     out[2] = (uint8_t)n; out[3] = (uint8_t)(n >> 8);
     out[4] = out[5] = 0;
     memcpy(out + 6, data, n);
@@ -28,6 +28,7 @@ static inline int om_bt_msg(uint8_t *out, const uint8_t *data, int n)
     out[n + 6] = (uint8_t)c; out[n + 7] = (uint8_t)(c >> 8);
     return n + 8;
 }
+static inline int om_bt_msg(uint8_t *out, const uint8_t *data, int n) { return om_bt_pack(out, OM_BT_MSG, data, n); }
 
 typedef struct {
     uint32_t pos;

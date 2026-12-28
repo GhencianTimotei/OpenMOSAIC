@@ -47,51 +47,38 @@ Not made, supported or approved by Livtra. Flashing replaces the original firmwa
 
 **With a computer or phone**
 - USB audio: record the pedal, or play the computer through the effects
-- MIDI over USB: presets, switches, all knobs, tap tempo
+- MIDI over USB or Bluetooth: presets, switches, all knobs, tap tempo
 - Bluetooth audio in, for backing tracks
-- Mac app: drag modules, turn knobs, watch levels, name and save presets, back up and restore all of them, load impulse responses and captures
+- Mac app: drag modules, turn knobs, watch levels, name and save presets, back up and restore all of them, load impulse responses and captures; by cable or Bluetooth
 
 **For developers**
 - One C or C++ file per module; a VST 2 style layer compiles the source of simple plugins
 - Tests that run on the computer, without a pedal
 
-Not included: Livtra's own amp and effect models, control with ToneCommand, a looper, an expression pedal, sending sound over Bluetooth, MIDI over Bluetooth (built in, but unproven).
+Not included: Livtra's own amp and effect models, control with ToneCommand, a looper, an expression pedal, sending sound over Bluetooth.
 
 ## Update the pedal
 
-You need a Mac and a USB cable. The pedal must be switched on; if it only shows the charge, press the power button first.
-
-**Once**, get this repository and two Python packages ([Homebrew](https://brew.sh) needed for `libusb`):
-
-```bash
-git clone https://github.com/GhencianTimotei/OpenMOSAIC.git && cd OpenMOSAIC
-```
-
-```bash
-brew install libusb && python3 -m venv .venv && .venv/bin/pip install pyusb pyserial
-```
-
-**Every update:**
+You need a Mac, a USB cable and the [Mac app](#mac-app). The pedal must be switched on; if it only shows the charge, press the power button first.
 
 1. Download `OpenMOSAIC-firmware.itb` from the newest [release](https://github.com/GhencianTimotei/OpenMOSAIC/releases).
-2. Quit ToneCommand and the OpenMOSAIC app.
-3. Run this, with the path to the file. It takes about a minute; leave the cable in.
+2. Quit ToneCommand and open the OpenMOSAIC app.
+3. With OpenMOSAIC on the pedal: *Pedal settings > Firmware > Update from file*. With the original firmware: *Install firmware* on the start screen.
+4. Choose the file and confirm. Leave the cable in.
 
-```bash
-PATH="$PWD/.venv/bin:$PATH" zsh openmosaic/tools/usb_flash.sh ~/Downloads/OpenMOSAIC-firmware.itb
-```
+The app checks the file, puts the pedal in update mode, writes the image, reads it back, compares, and restarts the pedal. If something goes wrong, the pedal stays in update mode and you can try again.
 
-The pedal goes to update mode, the image is written, read back and compared, and the pedal restarts. `=== OpenMOSAIC ready ===` at the end means it worked. If the comparison fails, the pedal stays in update mode: run the command again.
+From OpenMOSAIC to a newer one, presets, impulse responses and captures stay. Still, a backup of the presets is quickly made: *Pedal settings > Back up*.
 
-This works from the original firmware too. From OpenMOSAIC to a newer one, presets, impulse responses and captures stay. Still, a backup of the presets is quickly made: *Pedal settings > Back up* in the Mac app.
+**If it does not start:** after three failed starts the pedal goes to update mode by itself. The app then offers *Install firmware*. The bootloader is never touched. If only the saved chain makes trouble, hold SELECTOR while switching on.
 
-**If it does not start:** after three failed starts the pedal goes to update mode by itself. Then run the same command again. The bootloader is never touched. If only the saved chain makes trouble, hold SELECTOR while switching on.
+**If the pedal is not found:** choose System > *Firmware update* on the pedal; the app notices it.
 
-**If the pedal is not found:** choose System > *Firmware update* on the pedal, then run the command.
+**Back to the original firmware:** use ToneCommand, Livtra's own app. This erases your impulse responses and captures, and can erase presets: back them up first (*Pedal settings > Back up*).
 
-**Back to the original firmware:** use ToneCommand, Livtra's own app. This erases your impulse responses and captures.
+<a id="mac-app"></a>**Mac app:** download `OpenMOSAIC-mac.zip`, unzip, open. It is not signed by Apple, so the first time allow it under System Settings > Privacy & Security > *Open Anyway*.
 
-**Mac app:** download `OpenMOSAIC-mac.zip`, unzip, open. It is not signed by Apple, so the first time allow it under System Settings > Privacy & Security > *Open Anyway*.
+**Without the app:** `zsh openmosaic/tools/usb_flash.sh OpenMOSAIC-firmware.itb` does the same and shows the start log. It needs `brew install libusb` and the Python packages `pyusb` and `pyserial`.
 
 ## Hardware
 
